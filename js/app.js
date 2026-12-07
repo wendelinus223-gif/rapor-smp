@@ -7,6 +7,7 @@ const MAPEL_KOLOM_A = [
     'Ilmu Pengetahuan Alam',
     'Ilmu Pengetahuan Sosial',
     'Bahasa Inggris'
+    'Seni Budaya'
 ];
 
 const MAPEL_KOLOM_B = [
