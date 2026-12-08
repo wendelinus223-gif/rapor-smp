@@ -75,48 +75,91 @@ const DEFAULT_MULTI_DB = {
     }
 };
 
-let multiDb = JSON.parse(localStorage.getItem('RAPOR_SMP_MULTI_DB')) || DEFAULT_MULTI_DB;
-let currentNpsn = sessionStorage.getItem('RAPOR_CURRENT_NPSN') || null;
+// Pembersih karakter terlarang pada key objek untuk Firebase (., #, $, /, [, ])
+function sanitizeFirebaseKeys(obj) {
+    if (Array.isArray(obj)) {
+        return obj.map(item => sanitizeFirebaseKeys(item));
+    } else if (obj !== null && typeof obj === 'object') {
+        const cleanObj = {};
+        Object.keys(obj).forEach(key => {
+            const safeKey = key.replace(/[.#$\/\[\]]/g, ' - ').replace(/\s+/g, ' ').trim();
+            cleanObj[safeKey] = sanitizeFirebaseKeys(obj[key]);
+        });
+        return cleanObj;
+    }
+    return obj;
+}
 
-// Sesi Multi-Role User
+function normalizeSchoolData(schoolObj, npsnKey) {
+    if (!schoolObj) return null;
+    if (!schoolObj.auth) schoolObj.auth = { pass: 'raporsmp', changed: true };
+    if (!schoolObj.sekolah) schoolObj.sekolah = { namaSekolah: 'Sekolah SMP', npsn: npsnKey };
+    if (!Array.isArray(schoolObj.siswa)) schoolObj.siswa = [];
+    if (!Array.isArray(schoolObj.nilai)) schoolObj.nilai = [];
+    if (!Array.isArray(schoolObj.wali)) {
+        schoolObj.wali = KELAS_LIST.map((k, i) => ({
+            kelas: k,
+            nama: `Wali Kelas ${k}`,
+            nip: '-',
+            username: `${npsnKey}-${k}`,
+            pass: `wali${i + 7}`
+        }));
+    } else {
+        schoolObj.wali.forEach((w, i) => {
+            if (!w.username) w.username = `${npsnKey}-${w.kelas}`;
+            if (!w.pass) w.pass = `wali${i + 7}`;
+        });
+    }
+    return schoolObj;
+}
+
+let multiDb = JSON.parse(localStorage.getItem('RAPOR_SMP_MULTI_DB')) || DEFAULT_MULTI_DB;
+if (!multiDb || !multiDb.schools) multiDb = DEFAULT_MULTI_DB;
+Object.keys(multiDb.schools).forEach(k => normalizeSchoolData(multiDb.schools[k], k));
+
+let currentNpsn = sessionStorage.getItem('RAPOR_CURRENT_NPSN') || null;
 let currentUserRole = sessionStorage.getItem('RAPOR_USER_ROLE') || 'admin';
 let currentWaliKelas = sessionStorage.getItem('RAPOR_WALI_KELAS') || null;
 
 // Pointer 'db' mengarah pada sekolah yang sedang login
 let db = (currentNpsn && multiDb.schools[currentNpsn]) ? multiDb.schools[currentNpsn] : null;
 
-// Pastikan db.siswa dan db.nilai terdefinisi jika db ada
-if (db) {
-    if (!db.siswa) db.siswa = [];
-    if (!db.nilai) db.nilai = [];
-}
-
 // === FIREBASE REALTIME SINKRONISASI ===
+let isFirebaseLoaded = false;
 if (typeof realDB !== 'undefined') {
     realDB.ref('multiDb').on('value', (snapshot) => {
         const val = snapshot.val();
-        if (val) {
+        if (val && val.schools) {
+            Object.keys(val.schools).forEach(k => normalizeSchoolData(val.schools[k], k));
+            Object.keys(multiDb.schools).forEach(localNpsn => {
+                if (!val.schools[localNpsn]) {
+                    val.schools[localNpsn] = multiDb.schools[localNpsn];
+                }
+            });
             multiDb = val;
             localStorage.setItem('RAPOR_SMP_MULTI_DB', JSON.stringify(multiDb));
             if (currentNpsn && multiDb.schools[currentNpsn]) {
                 db = multiDb.schools[currentNpsn];
-                if (!db.siswa) db.siswa = [];
-                if (!db.nilai) db.nilai = [];
             }
-            if (sessionStorage.getItem('RAPOR_LOGGED_IN') === 'true') {
+            if (!isFirebaseLoaded && sessionStorage.getItem('RAPOR_LOGGED_IN') === 'true') {
+                isFirebaseLoaded = true;
                 checkAuth();
                 if (db) renderView();
             }
+            isFirebaseLoaded = true;
         } else {
             saveDB();
+            isFirebaseLoaded = true;
         }
     });
 }
 
 function saveDB() {
     if (currentNpsn && db) {
+        normalizeSchoolData(db, currentNpsn);
         multiDb.schools[currentNpsn] = db;
     }
+    multiDb = sanitizeFirebaseKeys(multiDb);
     localStorage.setItem('RAPOR_SMP_MULTI_DB', JSON.stringify(multiDb));
 
     if (typeof realDB !== 'undefined') {
@@ -130,6 +173,33 @@ let currentTab = 'dashboard';
 let currentSiswaIndex = 0;
 let selectedKelasFilter = 'SEMUA';
 
+// === HELPER KONSISTENSI PEMILIHAN SISWA ===
+function getActiveFilteredSiswa() {
+    if (!db || !Array.isArray(db.siswa)) return [];
+    if (currentUserRole === 'wali' && currentWaliKelas) {
+        return db.siswa.filter(s => s.kelas === currentWaliKelas);
+    }
+    if (selectedKelasFilter !== 'SEMUA') {
+        return db.siswa.filter(s => s.kelas === selectedKelasFilter);
+    }
+    return db.siswa;
+}
+
+function getSelectedSiswa() {
+    if (!db || !Array.isArray(db.siswa) || db.siswa.length === 0) return null;
+    const filteredList = getActiveFilteredSiswa();
+    if (filteredList.length === 0) return null;
+
+    const candidate = db.siswa[currentSiswaIndex];
+    if (candidate && filteredList.some(s => s.nisn === candidate.nisn)) {
+        return candidate;
+    }
+
+    const firstSiswa = filteredList[0];
+    currentSiswaIndex = db.siswa.findIndex(s => s.nisn === firstSiswa.nisn);
+    return firstSiswa;
+}
+
 // === INISIALISASI APLIKASI ===
 document.addEventListener('DOMContentLoaded', () => {
     if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -139,25 +209,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function checkAuth() {
     const loggedIn = sessionStorage.getItem('RAPOR_LOGGED_IN');
-    if (loggedIn === 'true' && currentNpsn && multiDb.schools[currentNpsn]) {
-        db = multiDb.schools[currentNpsn];
-        if (!db.siswa) db.siswa = [];
-        if (!db.nilai) db.nilai = [];
+    if (loggedIn === 'true' && currentNpsn && multiDb.schools && multiDb.schools[currentNpsn]) {
+        db = normalizeSchoolData(multiDb.schools[currentNpsn], currentNpsn);
         
         currentUserRole = sessionStorage.getItem('RAPOR_USER_ROLE') || 'admin';
         currentWaliKelas = sessionStorage.getItem('RAPOR_WALI_KELAS') || null;
 
-        if (db.wali && db.wali.length > 0 && !db.wali[0].username) {
-            db.wali.forEach(w => {
-                w.username = `${db.sekolah.npsn}-${w.kelas}`;
-                w.pass = `wali${w.kelas.toLowerCase()}`;
-            });
-            saveDB();
-        }
-
         if (currentUserRole === 'wali' && currentWaliKelas) {
             selectedKelasFilter = currentWaliKelas;
         }
+
+        getSelectedSiswa();
 
         document.getElementById('login-modal')?.classList.add('hidden');
         document.getElementById('main-app')?.classList.remove('hidden');
@@ -237,9 +299,10 @@ function handleRegister(e) {
     saveDB();
     alert(`Sekolah ${namaSekolah} berhasil didaftarkan!`);
     
-    document.getElementById('form-register').reset();
+    document.getElementById('form-register')?.reset();
     toggleRegisterModal(false);
-    document.getElementById('login-user').value = npsn;
+    const loginUserEl = document.getElementById('login-user');
+    if (loginUserEl) loginUserEl.value = npsn;
 }
 
 document.getElementById('form-login')?.addEventListener('submit', (e) => {
@@ -249,21 +312,20 @@ document.getElementById('form-login')?.addEventListener('submit', (e) => {
         const passInput = document.getElementById('login-pass').value.trim();
 
         if (multiDb.schools && multiDb.schools[userInput]) {
-            const schoolAcc = multiDb.schools[userInput];
+            const schoolAcc = normalizeSchoolData(multiDb.schools[userInput], userInput);
             if (passInput === schoolAcc.auth.pass) {
                 currentNpsn = userInput;
                 currentUserRole = 'admin';
                 currentWaliKelas = null;
                 selectedKelasFilter = 'SEMUA';
+                currentSiswaIndex = 0;
 
                 sessionStorage.setItem('RAPOR_CURRENT_NPSN', currentNpsn);
                 sessionStorage.setItem('RAPOR_USER_ROLE', 'admin');
                 sessionStorage.removeItem('RAPOR_WALI_KELAS');
                 sessionStorage.setItem('RAPOR_LOGGED_IN', 'true');
                 
-                db = multiDb.schools[currentNpsn];
-                if (!db.siswa) db.siswa = [];
-                if (!db.nilai) db.nilai = [];
+                db = schoolAcc;
                 checkAuth();
                 renderView();
                 return;
@@ -278,7 +340,8 @@ document.getElementById('form-login')?.addEventListener('submit', (e) => {
 
         if (multiDb.schools) {
             Object.keys(multiDb.schools).forEach(npsnKey => {
-                const school = multiDb.schools[npsnKey];
+                if (passwordMatch) return;
+                const school = normalizeSchoolData(multiDb.schools[npsnKey], npsnKey);
                 if (school && school.wali) {
                     const wObj = school.wali.find(w => 
                         (w.username && w.username.toLowerCase() === userInput.toLowerCase()) ||
@@ -287,21 +350,21 @@ document.getElementById('form-login')?.addEventListener('submit', (e) => {
 
                     if (wObj) {
                         waliFound = true;
-                        if (wObj.pass === passInput) {
+                        if (String(wObj.pass || '').trim() === passInput) {
                             passwordMatch = true;
                             currentNpsn = npsnKey;
                             currentUserRole = 'wali';
                             currentWaliKelas = wObj.kelas;
                             selectedKelasFilter = wObj.kelas;
+                            currentSiswaIndex = 0;
 
                             sessionStorage.setItem('RAPOR_CURRENT_NPSN', currentNpsn);
                             sessionStorage.setItem('RAPOR_USER_ROLE', 'wali');
                             sessionStorage.setItem('RAPOR_WALI_KELAS', currentWaliKelas);
                             sessionStorage.setItem('RAPOR_LOGGED_IN', 'true');
 
-                            db = multiDb.schools[currentNpsn];
-                            if (!db.siswa) db.siswa = [];
-                            if (!db.nilai) db.nilai = [];
+                            db = school;
+                            getSelectedSiswa();
                             checkAuth();
                             renderView();
                         }
@@ -346,7 +409,7 @@ async function switchTab(tabId) {
             container.classList.remove('morph-enter');
             container.classList.add('morph-active');
             if (typeof lucide !== 'undefined') lucide.createIcons();
-        }, 200);
+        }, 150);
     }
 
     document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -428,8 +491,7 @@ async function loadView(fileName) {
 
 async function renderView() {
     if (!db) return;
-    if (!db.siswa) db.siswa = [];
-    if (!db.nilai) db.nilai = [];
+    normalizeSchoolData(db, currentNpsn);
 
     const container = document.getElementById('content-container');
     if (!container) return;
@@ -474,8 +536,6 @@ async function renderView() {
 
 function initDashboardData() {
     if (!db) return;
-    if (!db.siswa) db.siswa = [];
-
     const elTotal = document.getElementById('dash-total-siswa');
     const elSekolah = document.getElementById('dash-nama-sekolah');
     const elNpsn = document.getElementById('dash-npsn-sekolah');
@@ -557,14 +617,17 @@ function initDashboardData() {
 
 function initSampulData() {
     if (!db) return;
-    if (!db.siswa) db.siswa = [];
-
-    const targetSiswa = currentUserRole === 'wali' 
-        ? db.siswa.filter(s => s.kelas === currentWaliKelas)
-        : db.siswa;
-
-    const siswa = targetSiswa[currentSiswaIndex] || targetSiswa[0] || { nama: '................', nis: '....', nisn: '....' };
+    const filteredSiswa = getActiveFilteredSiswa();
+    const siswa = getSelectedSiswa() || { nama: '................', nis: '....', nisn: '....' };
     
+    const selectSampul = document.getElementById('sampul-siswa-select');
+    if (selectSampul) {
+        selectSampul.innerHTML = filteredSiswa.map((s) => {
+            const actualIndex = db.siswa.findIndex(x => x.nisn === s.nisn);
+            return `<option value="${actualIndex}" ${actualIndex === currentSiswaIndex ? 'selected' : ''}>${s.nama} (Kelas ${s.kelas})</option>`;
+        }).join('');
+    }
+
     const elLogo = document.getElementById('sampul-logo');
     const elNama = document.getElementById('sampul-nama-siswa');
     const elNis = document.getElementById('sampul-nis-nisn');
@@ -615,20 +678,20 @@ function saveIdentitasSekolah() {
         return;
     }
 
-    db.sekolah.pemerintahYayasan = document.getElementById('sek-yayasan').value;
-    db.sekolah.namaSekolah = document.getElementById('sek-nama').value;
-    db.sekolah.alamat = document.getElementById('sek-alamat').value;
-    db.sekolah.kodePosTelp = document.getElementById('sek-kodepos').value;
-    db.sekolah.desaKelurahan = document.getElementById('sek-desa').value;
-    db.sekolah.kecamatan = document.getElementById('sek-kecamatan').value;
-    db.sekolah.kabupaten = document.getElementById('sek-kabupaten').value;
-    db.sekolah.provinsi = document.getElementById('sek-provinsi').value;
-    db.sekolah.logoUrl = document.getElementById('sek-logo').value;
-    db.sekolah.tahunAjaran = document.getElementById('sek-tahun').value;
-    db.sekolah.semester = document.getElementById('sek-semester').value;
-    db.sekolah.kepsekNama = document.getElementById('sek-kepsek').value;
-    db.sekolah.kepsekNip = document.getElementById('sek-nip').value;
-    db.sekolah.tempatTanggalCetak = document.getElementById('sek-tempat-cetak').value;
+    db.sekolah.pemerintahYayasan = document.getElementById('sek-yayasan')?.value || '';
+    db.sekolah.namaSekolah = document.getElementById('sek-nama')?.value || '';
+    db.sekolah.alamat = document.getElementById('sek-alamat')?.value || '';
+    db.sekolah.kodePosTelp = document.getElementById('sek-kodepos')?.value || '';
+    db.sekolah.desaKelurahan = document.getElementById('sek-desa')?.value || '';
+    db.sekolah.kecamatan = document.getElementById('sek-kecamatan')?.value || '';
+    db.sekolah.kabupaten = document.getElementById('sek-kabupaten')?.value || '';
+    db.sekolah.provinsi = document.getElementById('sek-provinsi')?.value || '';
+    db.sekolah.logoUrl = document.getElementById('sek-logo')?.value || '';
+    db.sekolah.tahunAjaran = document.getElementById('sek-tahun')?.value || '';
+    db.sekolah.semester = document.getElementById('sek-semester')?.value || '';
+    db.sekolah.kepsekNama = document.getElementById('sek-kepsek')?.value || '';
+    db.sekolah.kepsekNip = document.getElementById('sek-nip')?.value || '';
+    db.sekolah.tempatTanggalCetak = document.getElementById('sek-tempat-cetak')?.value || '';
 
     saveDB();
     alert("Data Identitas Sekolah SMP berhasil disimpan!");
@@ -641,6 +704,10 @@ function printIdentitasSekolah() {
     }
     const sek = db.sekolah;
     const printWin = window.open('', '_blank');
+    if (!printWin) {
+        alert("Pop-up cetak diblokir browser.");
+        return;
+    }
     printWin.document.write(`
         <html>
         <head>
@@ -689,8 +756,6 @@ function printIdentitasSekolah() {
 
 function initSiswaTable() {
     if (!db) return;
-    if (!db.siswa) db.siswa = [];
-    
     db.siswa.sort((a, b) => (a.nama || '').localeCompare(b.nama || ''));
 
     if (currentUserRole === 'wali') {
@@ -737,9 +802,9 @@ function initSiswaTable() {
                 </td>
                 <td class="p-3">${s.jk}</td>
                 <td class="p-3 text-center space-x-2">
-                    <button onclick="openSiswaModal(${actualIndex})" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white text-xs rounded">Edit</button>
-                    <button onclick="deleteSiswa(${actualIndex})" class="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white text-xs rounded">Hapus</button>
-                    <button onclick="printLembarIdentitas(${actualIndex})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs rounded">Cetak</button>
+                    <button type="button" onclick="openSiswaModal(${actualIndex})" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white text-xs rounded">Edit</button>
+                    <button type="button" onclick="deleteSiswa(${actualIndex})" class="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white text-xs rounded">Hapus</button>
+                    <button type="button" onclick="printLembarIdentitas(${actualIndex})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs rounded">Cetak</button>
                 </td>
             </tr>
         `;
@@ -753,6 +818,10 @@ function printLembarIdentitas(idx) {
     }
     const s = db.siswa[idx];
     const printWin = window.open('', '_blank');
+    if (!printWin) {
+        alert("Pop-up cetak diblokir browser.");
+        return;
+    }
     printWin.document.write(`
         <html>
         <head>
@@ -810,9 +879,12 @@ function initWaliTable() {
     const tbody = document.getElementById('table-body-wali');
     if (!tbody) return;
 
+    const npsnAktif = db.sekolah.npsn || currentNpsn;
+
     tbody.innerHTML = db.wali.map((w, idx) => {
         const isDisabled = (currentUserRole === 'wali' && w.kelas !== currentWaliKelas) ? 'disabled' : '';
         const isPassHidden = currentUserRole === 'wali' ? 'type="password"' : 'type="text"';
+        const displayUser = w.username || `${npsnAktif}-${w.kelas}`;
 
         return `
             <tr class="${isDisabled ? 'opacity-50 bg-slate-900/30' : ''}">
@@ -824,11 +896,11 @@ function initWaliTable() {
                     <input type="text" id="wali-nip-${idx}" value="${w.nip}" ${isDisabled} class="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white">
                 </td>
                 <td class="p-3">
-                    <div class="text-[10px] text-slate-400 font-mono mb-0.5">User: ${w.username}</div>
+                    <div class="text-[10px] text-slate-400 font-mono mb-0.5">User: ${displayUser}</div>
                     <input ${isPassHidden} id="wali-pass-${idx}" value="${w.pass}" ${isDisabled} class="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-amber-300 font-bold text-xs">
                 </td>
                 <td class="p-3 text-center">
-                    <button onclick="saveWali(${idx})" ${isDisabled} class="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded">
+                    <button type="button" onclick="saveWali(${idx})" ${isDisabled} class="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded">
                         Simpan
                     </button>
                 </td>
@@ -839,13 +911,13 @@ function initWaliTable() {
 
 function initCapaianData() {
     if (!db) return;
-    if (!db.siswa) db.siswa = [];
-
     if (currentUserRole === 'wali') {
         selectedKelasFilter = currentWaliKelas;
     }
 
-    const filteredSiswa = selectedKelasFilter === 'SEMUA' ? db.siswa : db.siswa.filter(s => s.kelas === selectedKelasFilter);
+    const filteredSiswa = getActiveFilteredSiswa();
+    const activeSiswa = getSelectedSiswa();
+
     const selectSiswa = document.getElementById('siswa-select');
     const filterEl = document.getElementById('filter-kelas-nilai');
 
@@ -855,10 +927,15 @@ function initCapaianData() {
     }
 
     if (selectSiswa) {
-        selectSiswa.innerHTML = filteredSiswa.map((s) => {
-            const actualIndex = db.siswa.findIndex(x => x.nisn === s.nisn);
-            return `<option value="${actualIndex}" ${actualIndex === currentSiswaIndex ? 'selected' : ''}>${s.nama} (Kelas ${s.kelas})</option>`;
-        }).join('');
+        if (filteredSiswa.length === 0) {
+            selectSiswa.innerHTML = `<option value="-1">-- Tidak ada siswa di kelas ini --</option>`;
+        } else {
+            selectSiswa.innerHTML = filteredSiswa.map((s) => {
+                const actualIndex = db.siswa.findIndex(x => x.nisn === s.nisn);
+                const isSelected = activeSiswa && activeSiswa.nisn === s.nisn;
+                return `<option value="${actualIndex}" ${isSelected ? 'selected' : ''}>${s.nama} (Kelas ${s.kelas})</option>`;
+            }).join('');
+        }
     }
 
     const editorBox = document.getElementById('rapor-sheet-editor');
@@ -868,17 +945,30 @@ function initCapaianData() {
 }
 
 function saveWali(idx) {
+    if (!db || !db.wali || !db.wali[idx]) return;
     if (currentUserRole === 'wali' && db.wali[idx].kelas !== currentWaliKelas) {
         alert("Anda tidak memiliki akses mengubah data wali kelas lain.");
         return;
     }
-    db.wali[idx].nama = document.getElementById(`wali-nama-${idx}`).value;
-    db.wali[idx].nip = document.getElementById(`wali-nip-${idx}`).value;
+    db.wali[idx].nama = document.getElementById(`wali-nama-${idx}`)?.value.trim() || '';
+    db.wali[idx].nip = document.getElementById(`wali-nip-${idx}`)?.value.trim() || '';
+    
+    const npsnAktif = db.sekolah.npsn || currentNpsn;
+    db.wali[idx].username = `${npsnAktif}-${db.wali[idx].kelas}`;
+
     const passInput = document.getElementById(`wali-pass-${idx}`);
-    if (passInput) db.wali[idx].pass = passInput.value.trim();
+    if (passInput && passInput.value.trim() !== '') {
+        db.wali[idx].pass = passInput.value.trim();
+    }
 
     saveDB();
-    alert(`Data Wali Kelas ${db.wali[idx].kelas} berhasil disimpan!`);
+    initWaliTable();
+    alert(
+        `Data Wali Kelas ${db.wali[idx].kelas} berhasil disimpan!\n\n` +
+        `Detail Login Wali Kelas:\n` +
+        `• Username : ${db.wali[idx].username}\n` +
+        `• Password : ${db.wali[idx].pass}`
+    );
 }
 
 function setKelasFilter(val) {
@@ -886,6 +976,12 @@ function setKelasFilter(val) {
         selectedKelasFilter = currentWaliKelas;
     } else {
         selectedKelasFilter = val;
+    }
+    const filtered = getActiveFilteredSiswa();
+    if (filtered.length > 0) {
+        currentSiswaIndex = db.siswa.findIndex(s => s.nisn === filtered[0].nisn);
+    } else {
+        currentSiswaIndex = 0;
     }
     renderView();
 }
@@ -962,7 +1058,6 @@ function closeSiswaModal() {
     if (modal) modal.classList.add('hidden');
 }
 
-// === FUNGSI PERBAIKAN: MEMASTIKAN DB & SISWA TERLEBIH DAHULU SUDAH TERSEDIA ===
 function saveFullSiswa(e) {
     if (e && e.preventDefault) e.preventDefault();
     try {
@@ -970,9 +1065,7 @@ function saveFullSiswa(e) {
             alert("Database sekolah belum terhubung!");
             return;
         }
-        if (!db.siswa) {
-            db.siswa = [];
-        }
+        if (!db.siswa) db.siswa = [];
 
         const idxInput = document.getElementById('edit-siswa-index');
         const idx = idxInput ? parseInt(idxInput.value) : -1;
@@ -1037,13 +1130,17 @@ function deleteSiswa(idx) {
     }
     if (confirm("Hapus data siswa ini?")) {
         db.siswa.splice(idx, 1);
+        getSelectedSiswa();
         saveDB();
         renderView();
     }
 }
 
 function changeSiswaIndex(idx) {
-    currentSiswaIndex = parseInt(idx);
+    const parsedIdx = parseInt(idx);
+    if (!isNaN(parsedIdx) && parsedIdx >= 0) {
+        currentSiswaIndex = parsedIdx;
+    }
     renderView();
 }
 
@@ -1120,13 +1217,7 @@ function updateRowCalc(mapelKey) {
 
 function loadRaporEditor() {
     if (!db) return '';
-    if (!db.siswa) db.siswa = [];
-
-    const targetSiswaList = currentUserRole === 'wali' 
-        ? db.siswa.filter(s => s.kelas === currentWaliKelas)
-        : db.siswa;
-
-    const siswa = targetSiswaList[currentSiswaIndex] || targetSiswaList[0];
+    const siswa = getSelectedSiswa();
     if (!siswa) return `<p class="text-slate-400 p-4 text-center">Data siswa tidak ditemukan untuk kelas ini.</p>`;
 
     if (!db.nilai) db.nilai = [];
@@ -1166,7 +1257,7 @@ function loadRaporEditor() {
     const isGenap = db.sekolah.semester.includes('2') || db.sekolah.semester.toLowerCase().includes('genap');
 
     const btnCetakRapor = currentUserRole === 'admin'
-        ? `<button onclick="printRaporF4()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
+        ? `<button type="button" onclick="printRaporF4()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
                 <i data-lucide="printer" class="w-3.5 h-3.5"></i> Cetak Rapor (F4)
            </button>`
         : `<span class="px-3 py-1.5 bg-slate-800 text-slate-400 text-xs rounded-lg border border-slate-700">Pencetakan oleh Admin Sekolah</span>`;
@@ -1211,14 +1302,14 @@ function loadRaporEditor() {
                     <i data-lucide="trophy" class="w-3.5 h-3.5"></i> Peringkat Kelas: ${rank}
                 </span>
             </div>
-            <div class="flex items-center gap-2">
-                <button onclick="saveRaporNilai()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="saveRaporNilai()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
                     <i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan
                 </button>
-                <button onclick="resetRaporNilai()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
-                    <i data-lucide="edit-2" class="w-3.5 h-3.5"></i> Edit / Reset
+                <button type="button" onclick="focusEditNilai()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
+                    <i data-lucide="edit-2" class="w-3.5 h-3.5"></i> Edit
                 </button>
-                <button onclick="deleteRaporNilai()" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
+                <button type="button" onclick="deleteRaporNilai()" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5">
                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Hapus
                 </button>
                 ${btnCetakRapor}
@@ -1375,16 +1466,22 @@ function loadRaporEditor() {
     `;
 }
 
+function focusEditNilai() {
+    const firstInput = document.getElementById(`input-uh1-${MAPEL_KOLOM_A[0]}`);
+    if (firstInput) {
+        firstInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        firstInput.focus();
+        firstInput.select();
+    }
+}
+
 function saveRaporNilai() {
     if (!db) return;
-    if (!db.siswa) db.siswa = [];
-
-    const targetSiswaList = currentUserRole === 'wali' 
-        ? db.siswa.filter(s => s.kelas === currentWaliKelas)
-        : db.siswa;
-
-    const siswa = targetSiswaList[currentSiswaIndex] || targetSiswaList[0];
-    if (!siswa) return;
+    const siswa = getSelectedSiswa();
+    if (!siswa) {
+        alert("Pilih peserta didik terlebih dahulu!");
+        return;
+    }
 
     if (!db.nilai) db.nilai = [];
     let nilaiObj = db.nilai.find(n => n.nisn === siswa.nisn);
@@ -1398,6 +1495,7 @@ function saveRaporNilai() {
     const targetMapel = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
 
     targetMapel.forEach(m => {
+        updateRowCalc(m);
         const parseVal = (id) => {
             const el = document.getElementById(id);
             if (!el || el.value === '' || isNaN(el.value)) return '';
@@ -1446,21 +1544,20 @@ function saveRaporNilai() {
 }
 
 function resetRaporNilai() {
-    if (!db || !db.siswa) return;
+    if (!db) return;
+    const siswa = getSelectedSiswa();
+    if (!siswa) {
+        alert("Pilih peserta didik terlebih dahulu!");
+        return;
+    }
 
-    const targetSiswaList = currentUserRole === 'wali' 
-        ? db.siswa.filter(s => s.kelas === currentWaliKelas)
-        : db.siswa;
-
-    const siswa = targetSiswaList[currentSiswaIndex];
-    if (!siswa) return;
-
-    if (confirm("Reset seluruh data nilai untuk siswa ini?")) {
+    if (confirm(`Reset seluruh data nilai untuk ${siswa.nama}?`)) {
         if (db.nilai) {
             const idx = db.nilai.findIndex(n => n.nisn === siswa.nisn);
             if (idx !== -1) {
                 db.nilai.splice(idx, 1);
                 saveDB();
+                alert(`Data nilai ${siswa.nama} berhasil di-reset!`);
                 renderView();
             }
         }
@@ -1468,7 +1565,24 @@ function resetRaporNilai() {
 }
 
 function deleteRaporNilai() {
-    resetRaporNilai();
+    if (!db) return;
+    const siswa = getSelectedSiswa();
+    if (!siswa) {
+        alert("Pilih peserta didik terlebih dahulu!");
+        return;
+    }
+
+    if (confirm(`Hapus permanen data nilai rapor milik ${siswa.nama}?`)) {
+        if (db.nilai) {
+            const idx = db.nilai.findIndex(n => n.nisn === siswa.nisn);
+            if (idx !== -1) {
+                db.nilai.splice(idx, 1);
+                saveDB();
+                alert(`Data nilai rapor ${siswa.nama} berhasil dihapus!`);
+                renderView();
+            }
+        }
+    }
 }
 
 function printRaporF4() {
@@ -1476,9 +1590,7 @@ function printRaporF4() {
         alert("Pencetakan Rapor dialokasikan khusus untuk Akun Admin Sekolah.");
         return;
     }
-    if (!db || !db.siswa) return;
-
-    const siswa = db.siswa[currentSiswaIndex] || db.siswa[0];
+    const siswa = getSelectedSiswa();
     if (!siswa) {
         alert("Data siswa belum tersedia.");
         return;
@@ -1489,6 +1601,10 @@ function printRaporF4() {
     const isGenap = db.sekolah.semester.includes('2') || db.sekolah.semester.toLowerCase().includes('genap');
 
     const printWin = window.open('', '_blank');
+    if (!printWin) {
+        alert("Pop-up cetak diblokir browser.");
+        return;
+    }
     printWin.document.write(`
         <html>
         <head>
@@ -1561,9 +1677,9 @@ function printRaporF4() {
                             <tr>
                                 <td style="text-align:center;">${i + 1}</td>
                                 <td>${m}</td>
-                                <td style="text-align:center; font-weight:bold;">${valObj.nilai !== undefined ? valObj.nilai : '-'}</td>
+                                <td style="text-align:center; font-weight:bold;">${valObj.nilai !== undefined && valObj.nilai !== '' ? valObj.nilai : '-'}</td>
                                 <td style="text-align:center; font-weight:bold;">${d.predikat}</td>
-                                <td><strong>${d.capaian}</strong>${d.rekomendasi}</td>
+                                <td><strong>${d.capaian}</strong> ${d.rekomendasi}</td>
                             </tr>
                         `;
                     }).join('')}
@@ -1589,9 +1705,9 @@ function printRaporF4() {
                             <tr>
                                 <td style="text-align:center;">${i + 1}</td>
                                 <td>${m}</td>
-                                <td style="text-align:center; font-weight:bold;">${valObj.nilai !== undefined ? valObj.nilai : '-'}</td>
+                                <td style="text-align:center; font-weight:bold;">${valObj.nilai !== undefined && valObj.nilai !== '' ? valObj.nilai : '-'}</td>
                                 <td style="text-align:center; font-weight:bold;">${d.predikat}</td>
-                                <td><strong>${d.capaian}</strong>${d.rekomendasi}</td>
+                                <td><strong>${d.capaian}</strong> ${d.rekomendasi}</td>
                             </tr>
                         `;
                     }).join('')}
@@ -1697,9 +1813,7 @@ function restoreJSON(e) {
         try {
             const data = JSON.parse(evt.target.result);
             if (data.sekolah) {
-                db = data;
-                if (!db.siswa) db.siswa = [];
-                if (!db.nilai) db.nilai = [];
+                db = normalizeSchoolData(data, currentNpsn);
                 saveDB();
                 alert("Data Rapor SMP berhasil dipulihkan secara penuh!");
                 location.reload();
@@ -1786,7 +1900,6 @@ function prosesKenaikanKelasMasal() {
 }
 
 // === FUNGSI EKSPOR & IMPOR CSV BIODATA SISWA KOLEKTIF ===
-
 function downloadFormBiodataCSV() {
     const headers = [
         "Nama Lengkap", "Kelas (VII/VIII/IX)", "NIS", "NISN", "Tempat Tanggal Lahir", 
@@ -1836,7 +1949,7 @@ function uploadFormBiodataCSV(event) {
                 const siswaObj = {
                     noUrut: db.siswa.length + 1,
                     nama: row[0],
-                    kelas: row[1] || 'VII',
+                    kelas: currentUserRole === 'wali' ? currentWaliKelas : (row[1] || 'VII'),
                     nis: row[2] || '',
                     nisn: row[3] || '',
                     ttl: row[4] || '-',
@@ -1870,43 +1983,95 @@ function uploadFormBiodataCSV(event) {
     reader.readAsText(file);
 }
 
-// === FUNGSI CETAK SAMPUL RAPOR (F4) ===
-
+// === FUNGSI CETAK SAMPUL RAPOR SMP (F4) ===
 function printSampulF4() {
-    if (!db || !db.siswa || db.siswa.length === 0) {
-        alert("Data siswa belum tersedia untuk dicetak!");
+    if (!db || !db.sekolah) {
+        alert("Data sekolah belum dimuat.");
         return;
     }
-    const namaSiswa = document.getElementById('sampul-nama-siswa')?.innerText || 'Siswa';
+    const siswa = getSelectedSiswa() || { nama: '................', nis: '....', nisn: '....', kelas: '-' };
+    const sek = db.sekolah;
+    const logoSrc = new URL(sek.logoUrl || 'assets/img/logo-tutwuri.png', window.location.href).href;
+
     const printWin = window.open('', '_blank');
-    const content = document.getElementById('cover-printable')?.outerHTML || '';
-    
+    if (!printWin) {
+        alert("Pop-up cetak diblokir browser. Harap izinkan pop-up untuk mencetak.");
+        return;
+    }
+
     printWin.document.write(`
+        <!DOCTYPE html>
         <html>
         <head>
-            <title>Sampul Rapor SMP - ${namaSiswa}</title>
+            <title>Sampul Rapor SMP - ${siswa.nama}</title>
             <style>
-                @page { size: 215mm 330mm; margin: 15mm; }
-                body { font-family: 'Times New Roman', serif; color: #000; margin: 0; padding: 0; background: #fff; }
-                .printable-sheet { width: 100%; height: 100%; text-align: center; display: flex; flex-direction: column; justify-content: space-between; border: none !important; box-shadow: none !important; }
+                @page { size: 215mm 330mm; margin: 12.7mm; }
+                body {
+                    font-family: 'Times New Roman', serif;
+                    text-align: center;
+                    color: #000;
+                    margin: 0;
+                    padding: 15mm 10mm;
+                    height: 300mm;
+                    box-sizing: border-box;
+                    display: flex;
+                    flex-direction: column;
+                    justify-content: space-between;
+                    align-items: center;
+                }
+                .judul-1 { font-size: 24pt; font-weight: bold; letter-spacing: 2px; text-transform: uppercase; margin: 0; }
+                .judul-2 { font-size: 16pt; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; margin: 8px 0 0 0; }
+                .judul-3 { font-size: 18pt; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; margin: 4px 0 0 0; }
+                .logo { height: 195px; width: auto; object-fit: contain; margin: 0 auto 36px auto; display: block; }
+                .label-siswa { font-size: 13pt; margin: 0 0 8px 0; }
+                .nama-siswa { font-size: 18pt; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; margin: 0 0 22px 0; }
+                .nis-siswa { font-size: 15pt; font-weight: bold; margin: 0; }
+                .footer-yayasan { font-size: 12pt; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 6px 0; }
+                .footer-sekolah { font-size: 18pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 14px 0; }
+                .footer-tahun { font-size: 12pt; font-weight: bold; text-transform: uppercase; margin: 0; }
             </style>
         </head>
-        <body onload="window.print()">
-            ${content}
+        <body>
+            <div style="padding-top: 10px;">
+                <h1 class="judul-1">LAPORAN</h1>
+                <h2 class="judul-2">HASIL PENCAPAIAN KOMPETENSI PESERTA DIDIK</h2>
+                <h2 class="judul-3">SEKOLAH MENENGAH PERTAMA (SMP)</h2>
+            </div>
+
+            <div style="width: 100%; margin: auto 0;">
+                <img src="${logoSrc}" class="logo" onerror="this.style.display='none'">
+                <p class="label-siswa">Nama Peserta Didik :</p>
+                <p class="nama-siswa">${siswa.nama}</p>
+                <p class="label-siswa">NIS / NISN :</p>
+                <p class="nis-siswa">${siswa.nis} / ${siswa.nisn}</p>
+            </div>
+
+            <div style="width: 100%; padding-bottom: 10px;">
+                <p class="footer-yayasan">${sek.pemerintahYayasan || '-'}</p>
+                <p class="footer-sekolah">${sek.namaSekolah || '-'}</p>
+                <p class="footer-tahun">TAHUN AJARAN ${sek.tahunAjaran || '-'}</p>
+            </div>
+            <script>
+                window.onload = function() {
+                    setTimeout(function() { window.print(); }, 250);
+                };
+            <\/script>
         </body>
         </html>
     `);
     printWin.document.close();
 }
+function printSampul() { printSampulF4(); }
+function cetakSampul() { printSampulF4(); }
 
 // === FUNGSI EKSPOR & IMPOR CSV FORM NILAI KOLEKTIF ===
-
 function downloadFormNilaiCSV() {
     if (!db || !db.siswa || db.siswa.length === 0) {
         alert("Belum ada data siswa untuk diunduh form nilainya!");
         return;
     }
 
+    const targetSiswa = getActiveFilteredSiswa();
     const mapelHeaders = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
     const subHeaders = [];
     mapelHeaders.forEach(m => {
@@ -1915,7 +2080,7 @@ function downloadFormNilaiCSV() {
 
     const headerLine = ["NISN", "Nama Siswa", "Kelas", ...subHeaders].join(",");
     
-    const rows = db.siswa.map(s => {
+    const rows = targetSiswa.map(s => {
         const nilaiObj = db.nilai ? db.nilai.find(n => n.nisn === s.nisn) : null;
         const mapelVals = [];
         
