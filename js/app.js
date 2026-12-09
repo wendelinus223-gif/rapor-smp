@@ -138,7 +138,7 @@ function toCleanArray(val) {
     return [];
 }
 
-// Fungsi normalisasi struktur data SMP
+// Fungsi normalisasi struktur data SMP & pembersih duplikat nilai berdasarkan NISN
 function normalizeSchoolData(schoolObj, npsnKey) {
     if (!schoolObj) return null;
     if (!schoolObj.status) schoolObj.status = 'active';
@@ -160,14 +160,34 @@ function normalizeSchoolData(schoolObj, npsnKey) {
         schoolObj.absensiBulanan = {};
     }
 
-    schoolObj.nilai = toCleanArray(schoolObj.nilai);
-    schoolObj.nilai.forEach(n => {
-        if (n && n.nisn) n.nisn = String(n.nisn).trim();
-        if (n && n.mapel && n.mapel['Prakarya/Informatika']) {
+    // Deduplikasi data nilai berdasarkan NISN: selalu ambil entri yang memiliki nilai terisi terbanyak
+    const rawNilai = toCleanArray(schoolObj.nilai);
+    const nilaiMap = new Map();
+    const hitungTerisi = (item) => {
+        if (!item || !item.mapel) return 0;
+        return Object.values(item.mapel).filter(m => m && m.nilai !== '' && m.nilai !== null && !isNaN(m.nilai)).length;
+    };
+
+    rawNilai.forEach(n => {
+        if (!n || !n.nisn) return;
+        const cleanNisn = String(n.nisn).trim();
+        n.nisn = cleanNisn;
+
+        if (n.mapel && n.mapel['Prakarya/Informatika']) {
             n.mapel['Prakarya - Informatika'] = n.mapel['Prakarya/Informatika'];
             delete n.mapel['Prakarya/Informatika'];
         }
+
+        if (!nilaiMap.has(cleanNisn)) {
+            nilaiMap.set(cleanNisn, n);
+        } else {
+            const existing = nilaiMap.get(cleanNisn);
+            if (hitungTerisi(n) >= hitungTerisi(existing)) {
+                nilaiMap.set(cleanNisn, n);
+            }
+        }
     });
+    schoolObj.nilai = Array.from(nilaiMap.values());
 
     schoolObj.wali = toCleanArray(schoolObj.wali);
     if (schoolObj.wali.length === 0) {
@@ -237,8 +257,8 @@ if (typeof realDB !== 'undefined') {
             }
             isFirebaseLoaded = true;
         } else {
-            saveDB();
             isFirebaseLoaded = true;
+            saveDB();
         }
     }, (err) => {
         console.warn("Firebase offline atau belum aktif, menggunakan penyimpanan lokal:", err.message);
@@ -290,6 +310,45 @@ function saveDB(onSuccessCallback) {
         console.error("Error sinkronisasi Firebase:", syncErr);
         alert("Terjadi kesalahan saat mengirim data ke server: " + syncErr.message);
     }
+}
+
+// Tarik paksa data terbaru langsung dari Firebase untuk sekolah aktif
+function tarikDataDariServer() {
+    if (typeof realDB === 'undefined') {
+        alert("Koneksi Firebase tidak aktif di halaman ini!");
+        return;
+    }
+    if (!currentNpsn) {
+        alert("NPSN sekolah tidak ditemukan. Silakan login ulang.");
+        return;
+    }
+    realDB.ref(`multiDbSmp/schools/${currentNpsn}`).once('value')
+        .then(snapshot => {
+            const val = snapshot.val();
+            if (!val) {
+                alert(`Data sekolah dengan NPSN ${currentNpsn} belum ditemukan di server Firebase.`);
+                return;
+            }
+            normalizeSchoolData(val, currentNpsn);
+            multiDb.schools[currentNpsn] = val;
+            db = val;
+            localStorage.setItem('RAPOR_SMP_MULTI_DB', JSON.stringify(multiDb));
+            renderView();
+
+            const jmlNilaiIX = db.nilai.filter(n => {
+                const sw = db.siswa.find(s => String(s.nisn) === String(n.nisn));
+                return sw && sw.kelas === 'IX';
+            }).length;
+
+            alert(
+                `Sinkronisasi Server Berhasil! (NPSN: ${currentNpsn})\n\n` +
+                `• Total Siswa di Server: ${db.siswa.length} siswa\n` +
+                `• Total Data Nilai Masuk: ${db.nilai.length} siswa (Kelas IX: ${jmlNilaiIX} siswa)`
+            );
+        })
+        .catch(err => {
+            alert("Gagal mengambil data dari server: " + err.message);
+        });
 }
 
 let currentTab = 'dashboard';
@@ -1500,11 +1559,11 @@ function loadRaporEditor() {
     if (!siswa) return `<p class="text-slate-400 p-4 text-center">Data siswa tidak ditemukan untuk kelas ini.</p>`;
 
     if (!Array.isArray(db.nilai)) db.nilai = [];
-    let nilaiData = db.nilai.find(n => String(n.nisn) === String(siswa.nisn));
+    let nilaiData = db.nilai.find(n => String(n.nisn).trim() === String(siswa.nisn).trim());
 
     if (!nilaiData) {
         nilaiData = { 
-            nisn: siswa.nisn, 
+            nisn: String(siswa.nisn).trim(), 
             mapel: {},
             ekstra: [
                 { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
@@ -1518,7 +1577,6 @@ function loadRaporEditor() {
         MAPEL_KOLOM_A.forEach(m => { nilaiData.mapel[m] = { kkm: 75, uh1: '', uh2: '', uh3: '', uts: '', uas: '', nilai: '' }; });
         MAPEL_KOLOM_B.forEach(m => { nilaiData.mapel[m] = { kkm: 75, uh1: '', uh2: '', uh3: '', uts: '', uas: '', nilai: '' }; });
         db.nilai.push(nilaiData);
-        saveDB();
     }
 
     if (!Array.isArray(nilaiData.ekstra)) {
@@ -1762,13 +1820,18 @@ function saveRaporNilai() {
     }
 
     if (!Array.isArray(db.nilai)) db.nilai = [];
-    let nilaiObj = db.nilai.find(n => String(n.nisn) === String(siswa.nisn));
-    if (!nilaiObj) {
-        nilaiObj = { nisn: siswa.nisn, mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas' };
-        db.nilai.push(nilaiObj);
-    }
+    const targetNisn = String(siswa.nisn).trim();
+    db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== targetNisn);
 
-    if (!nilaiObj.mapel) nilaiObj.mapel = {};
+    const nilaiObj = {
+        nisn: targetNisn,
+        mapel: {},
+        ekstra: [],
+        absensi: {},
+        catatan: '',
+        keputusan: siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas'
+    };
+
     const targetMapel = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
 
     targetMapel.forEach(m => {
@@ -1815,6 +1878,8 @@ function saveRaporNilai() {
     const kepEl = document.getElementById('keputusan-sekolah');
     if (kepEl) nilaiObj.keputusan = kepEl.value;
 
+    db.nilai.push(nilaiObj);
+
     saveDB(() => {
         alert(`Nilai Rapor siswa ${siswa.nama} berhasil disimpan & terkirim ke Admin!`);
         renderView();
@@ -1830,10 +1895,8 @@ function resetRaporNilai() {
 
     if (confirm(`Reset seluruh data nilai untuk ${siswa.nama}?`)) {
         if (!Array.isArray(db.nilai)) db.nilai = [];
-        const idx = db.nilai.findIndex(n => String(n.nisn) === String(siswa.nisn));
-        if (idx !== -1) {
-            db.nilai.splice(idx, 1);
-        }
+        const targetNisn = String(siswa.nisn).trim();
+        db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== targetNisn);
         saveDB(() => {
             alert(`Data nilai ${siswa.nama} berhasil di-reset!`);
             renderView();
@@ -1850,10 +1913,8 @@ function deleteRaporNilai() {
 
     if (confirm(`Hapus permanen data nilai rapor milik ${siswa.nama}?`)) {
         if (!Array.isArray(db.nilai)) db.nilai = [];
-        const idx = db.nilai.findIndex(n => String(n.nisn) === String(siswa.nisn));
-        if (idx !== -1) {
-            db.nilai.splice(idx, 1);
-        }
+        const targetNisn = String(siswa.nisn).trim();
+        db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== targetNisn);
         saveDB(() => {
             alert(`Data nilai rapor ${siswa.nama} berhasil dihapus!`);
             renderView();
@@ -1875,7 +1936,7 @@ function printRaporF4() {
     }
 
     const wali = db.wali.find(w => w.kelas === siswa.kelas) || { nama: '................', nip: '................' };
-    const nilaiObj = db.nilai.find(n => String(n.nisn) === String(siswa.nisn)) || { mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
+    const nilaiObj = db.nilai.find(n => String(n.nisn).trim() === String(siswa.nisn).trim()) || { mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
     const isGenap = db.sekolah.semester.includes('2') || db.sekolah.semester.toLowerCase().includes('genap');
 
     const printWin = window.open('', '_blank');
@@ -2395,9 +2456,9 @@ function saveAbsensiBulanan(syncToRapor) {
                 }
             });
 
-            let nilaiObj = db.nilai.find(n => String(n.nisn) === String(s.nisn));
+            let nilaiObj = db.nilai.find(n => String(n.nisn).trim() === String(s.nisn).trim());
             if (!nilaiObj) {
-                nilaiObj = { nisn: s.nisn, mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
+                nilaiObj = { nisn: String(s.nisn).trim(), mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
                 db.nilai.push(nilaiObj);
             }
             nilaiObj.absensi = { sakit: String(totS), izin: String(totI), alpa: String(totA) };
@@ -2865,23 +2926,19 @@ function uploadFormNilaiCSV(e) {
             if (!siswa) continue;
             if (currentUserRole === 'wali' && siswa.kelas !== currentWaliKelas) continue;
 
-            let nilaiObj = db.nilai.find(n => String(n.nisn).trim() === nisn);
-            if (!nilaiObj) {
-                nilaiObj = {
-                    nisn: nisn,
-                    mapel: {},
-                    ekstra: [
-                        { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
-                        { nama: 'PMR / UKS', predikat: 'B', ket: 'Menunjukkan kepedulian kebersihan dan kesehatan yang baik' },
-                        { nama: 'Olahraga / Seni', predikat: 'A', ket: 'Sangat berbakat dan rajin berlatih' }
-                    ],
-                    absensi: { sakit: '0', izin: '0', alpa: '0' },
-                    catatan: 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.',
-                    keputusan: siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas'
-                };
-                db.nilai.push(nilaiObj);
-            }
-            if (!nilaiObj.mapel) nilaiObj.mapel = {};
+            db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== nisn);
+            const nilaiObj = {
+                nisn: nisn,
+                mapel: {},
+                ekstra: [
+                    { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
+                    { nama: 'PMR / UKS', predikat: 'B', ket: 'Menunjukkan kepedulian kebersihan dan kesehatan yang baik' },
+                    { nama: 'Olahraga / Seni', predikat: 'A', ket: 'Sangat berbakat dan rajin berlatih' }
+                ],
+                absensi: { sakit: '0', izin: '0', alpa: '0' },
+                catatan: 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.',
+                keputusan: siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas'
+            };
 
             let colIdx = 3;
             ALL_MAPEL_HEADER.forEach(m => {
@@ -2897,6 +2954,7 @@ function uploadFormNilaiCSV(e) {
 
                 nilaiObj.mapel[m] = { kkm: 75, uh1, uh2, uh3, uts, uas, nilai: avg };
             });
+            db.nilai.push(nilaiObj);
             terupdate++;
         }
 
