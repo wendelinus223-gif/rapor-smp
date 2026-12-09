@@ -2665,3 +2665,216 @@ function deleteSchool(npsn) {
         renderSuperAdminPanel();
     }
 }
+
+// === FITUR IMPORT & EXPORT FORM CSV (BIODATA & NILAI KOLEKTIF SMP) ===
+function parseCSVLine(line, sep) {
+    const res = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+            inQuotes = !inQuotes;
+        } else if (ch === sep && !inQuotes) {
+            res.push(cur.trim());
+            cur = '';
+        } else {
+            cur += ch;
+        }
+    }
+    res.push(cur.trim());
+    return res;
+}
+
+function downloadFormBiodataCSV() {
+    if (!db) return;
+    const kelasDefault = currentUserRole === 'wali' ? currentWaliKelas : (selectedKelasFilter !== 'SEMUA' ? selectedKelasFilter : 'IX');
+    const headers = [
+        'KELAS', 'NIS', 'NISN', 'NAMA_LENGKAP', 'TTL', 'JK', 'AGAMA',
+        'STATUS_KELUARGA', 'ANAK_KE', 'ALAMAT', 'TELP', 'SEKOLAH_ASAL',
+        'DITERIMA_KELAS', 'DITERIMA_TANGGAL', 'AYAH', 'IBU',
+        'ALAMAT_ORTU', 'PEKERJAAN_AYAH', 'PEKERJAAN_IBU',
+        'NAMA_WALI', 'ALAMAT_WALI', 'PEKERJAAN_WALI'
+    ];
+    const contoh = [
+        kelasDefault, '2026001', '0119990001', 'Contoh Nama Siswa', 'Soe, 10 Mei 2011',
+        'Laki-Laki', 'Kristen Protestan', 'Anak Kandung', '1', 'Jl. Merdeka No. 1',
+        '08123456789', 'SD Negeri 1', 'VII', '15 Juli 2024', 'Nama Ayah', 'Nama Ibu',
+        'Jl. Merdeka No. 1', 'Petani', 'Ibu Rumah Tangga', '-', '-', '-'
+    ];
+    const csvContent = '\uFEFF' + headers.join(';') + '\n' + contoh.join(';') + '\n';
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `TEMPLATE_BIODATA_SMP_${kelasDefault}.csv`;
+    link.click();
+}
+
+function uploadFormBiodataCSV(e) {
+    const file = e.target.files[0];
+    if (!file || !db) return;
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+        const text = evt.target.result.replace(/^\uFEFF/, '');
+        const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
+        if (lines.length < 2) {
+            alert('File CSV kosong atau tidak memiliki baris data!');
+            return;
+        }
+        const sep = lines[0].includes(';') ? ';' : ',';
+        let masuk = 0;
+
+        for (let i = 1; i < lines.length; i++) {
+            const cols = parseCSVLine(lines[i], sep);
+            const nama = (cols[3] || '').trim();
+            if (!nama || nama.toLowerCase() === 'contoh nama siswa') continue;
+
+            const kelasCsv = currentUserRole === 'wali'
+                ? currentWaliKelas
+                : String(cols[0] || 'VII').trim().toUpperCase();
+            const nis = String(cols[1] || ('2026' + (db.siswa.length + 1))).trim();
+            let nisn = String(cols[2] || '').trim();
+            if (!nisn || nisn === '-') nisn = '011' + String(Date.now() + i).slice(-7);
+
+            const siswaBaru = {
+                noUrut: db.siswa.length + 1,
+                kelas: KELAS_LIST.includes(kelasCsv) ? kelasCsv : 'VII',
+                nis: nis,
+                nisn: nisn,
+                nama: nama,
+                ttl: cols[4] || '-',
+                jk: cols[5] || 'Laki-Laki',
+                agama: cols[6] || '-',
+                statusKeluarga: cols[7] || 'Anak Kandung',
+                anakKe: cols[8] || '1',
+                alamat: cols[9] || '-',
+                telp: cols[10] || '-',
+                sekolahAsal: cols[11] || '-',
+                diterimaKelas: cols[12] || 'VII',
+                diterimaTanggal: cols[13] || '-',
+                ayah: cols[14] || '-',
+                ibu: cols[15] || '-',
+                alamatOrangTua: cols[16] || '-',
+                pekerjaanAyah: cols[17] || '-',
+                pekerjaanIbu: cols[18] || '-',
+                namaWali: cols[19] || '-',
+                alamatWali: cols[20] || '-',
+                telpWali: '-',
+                pekerjaanWali: cols[21] || '-'
+            };
+
+            const existIdx = db.siswa.findIndex(s => String(s.nisn).trim() === nisn);
+            if (existIdx !== -1) {
+                db.siswa[existIdx] = { ...db.siswa[existIdx], ...siswaBaru };
+            } else {
+                db.siswa.push(siswaBaru);
+            }
+            masuk++;
+        }
+
+        saveDB();
+        e.target.value = '';
+        renderView();
+        alert(`Berhasil mengimpor ${masuk} data siswa dari file CSV!`);
+    };
+    reader.readAsText(file);
+}
+
+function downloadFormNilaiCSV() {
+    if (!db) return;
+    const listSiswa = getActiveFilteredSiswa();
+    if (listSiswa.length === 0) {
+        alert('Belum ada data siswa pada kelas yang dipilih!');
+        return;
+    }
+
+    const headers = ['NISN', 'NAMA_SISWA', 'KELAS'];
+    ALL_MAPEL_HEADER.forEach(m => {
+        headers.push(`${m} [UH1]`, `${m} [UH2]`, `${m} [UH3]`, `${m} [UTS]`, `${m} [UAS]`);
+    });
+
+    const rows = [headers.join(';')];
+    listSiswa.forEach(s => {
+        const nObj = (db.nilai || []).find(n => String(n.nisn).trim() === String(s.nisn).trim());
+        const row = [s.nisn, s.nama, s.kelas];
+        ALL_MAPEL_HEADER.forEach(m => {
+            const mp = nObj?.mapel?.[m] || {};
+            row.push(mp.uh1 ?? '', mp.uh2 ?? '', mp.uh3 ?? '', mp.uts ?? '', mp.uas ?? '');
+        });
+        rows.push(row.join(';'));
+    });
+
+    const labelKelas = currentUserRole === 'wali' ? currentWaliKelas : selectedKelasFilter;
+    const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `FORM_NILAI_SMP_KELAS_${labelKelas}.csv`;
+    link.click();
+}
+
+function uploadFormNilaiCSV(e) {
+    const file = e.target.files[0];
+    if (!file || !db) return;
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+        const text = evt.target.result.replace(/^\uFEFF/, '');
+        const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
+        if (lines.length < 2) {
+            alert('File CSV nilai kosong!');
+            return;
+        }
+        const sep = lines[0].includes(';') ? ';' : ',';
+        if (!Array.isArray(db.nilai)) db.nilai = [];
+        let terupdate = 0;
+
+        for (let i = 1; i < lines.length; i++) {
+            const cols = parseCSVLine(lines[i], sep);
+            const nisn = String(cols[0] || '').trim();
+            if (!nisn) continue;
+
+            const siswa = db.siswa.find(s => String(s.nisn).trim() === nisn);
+            if (!siswa) continue;
+            if (currentUserRole === 'wali' && siswa.kelas !== currentWaliKelas) continue;
+
+            let nilaiObj = db.nilai.find(n => String(n.nisn).trim() === nisn);
+            if (!nilaiObj) {
+                nilaiObj = {
+                    nisn: nisn,
+                    mapel: {},
+                    ekstra: [
+                        { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
+                        { nama: 'PMR / UKS', predikat: 'B', ket: 'Menunjukkan kepedulian kebersihan dan kesehatan yang baik' },
+                        { nama: 'Olahraga / Seni', predikat: 'A', ket: 'Sangat berbakat dan rajin berlatih' }
+                    ],
+                    absensi: { sakit: '0', izin: '0', alpa: '0' },
+                    catatan: 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.',
+                    keputusan: siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas'
+                };
+                db.nilai.push(nilaiObj);
+            }
+            if (!nilaiObj.mapel) nilaiObj.mapel = {};
+
+            let colIdx = 3;
+            ALL_MAPEL_HEADER.forEach(m => {
+                const parseNum = (v) => (v !== undefined && v !== '' && !isNaN(v)) ? parseFloat(v) : '';
+                const uh1 = parseNum(cols[colIdx++]);
+                const uh2 = parseNum(cols[colIdx++]);
+                const uh3 = parseNum(cols[colIdx++]);
+                const uts = parseNum(cols[colIdx++]);
+                const uas = parseNum(cols[colIdx++]);
+
+                const valid = [uh1, uh2, uh3, uts, uas].filter(v => v !== '');
+                const avg = valid.length > 0 ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : '';
+
+                nilaiObj.mapel[m] = { kkm: 75, uh1, uh2, uh3, uts, uas, nilai: avg };
+            });
+            terupdate++;
+        }
+
+        saveDB();
+        e.target.value = '';
+        renderView();
+        alert(`Berhasil mengimpor nilai untuk ${terupdate} siswa!`);
+    };
+    reader.readAsText(file);
+}
