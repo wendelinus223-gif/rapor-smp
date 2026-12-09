@@ -16,7 +16,8 @@ const MAPEL_KOLOM_A = [
 const MAPEL_KOLOM_B = [
     'Seni Budaya',
     'Pendidikan Jasmani, Olahraga dan Kesehatan (PJOK)',
-    'Prakarya / Informatika',
+    'Prakarya',
+    'Informatika',
     'Muatan Lokal (Bahasa Daerah)'
 ];
 
