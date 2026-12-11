@@ -95,7 +95,7 @@ const DEFAULT_SCHOOL_DATA = {
                 { nama: 'Olahraga / Seni', predikat: 'A', ket: 'Sangat berbakat dan rajin berlatih' }
             ],
             absensi: { sakit: '0', izin: '1', alpa: '0' },
-            catatan: 'Pertahankan prestasi belajar yang sangat memuaskan ini. Tingkatkan terus kedisiplinan dan rasa percaya diri.',
+            catatan: 'Ananda menunjukkan penguasaan kompetensi yang baik pada sebagian besar mata pelajaran. Ananda telah memenuhi kriteria ketercapaian tujuan pembelajaran dengan stabil dan mampu mengikuti kegiatan belajar secara positif. Terus tingkatkan ketelitian dan motivasi belajar agar dapat meraih hasil yang lebih maksimal.',
             keputusan: 'Lulus'
         }
     ],
@@ -1592,6 +1592,7 @@ function initCapaianData() {
     const editorBox = document.getElementById('rapor-sheet-editor');
     if (editorBox) {
         editorBox.innerHTML = loadRaporEditor();
+        recalculateAllMapelSummary(false);
     }
 }
 
@@ -1924,8 +1925,137 @@ function getNilaiDetails(nilaiVal) {
     return { predikat, capaian, rekomendasi };
 }
 
+// === EVALUASI & REDAKSI OTOMATIS RATA-RATA KESELURUHAN MAPEL (JENJANG SMP) ===
+function getOverallAverageDetails(avgVal) {
+    if (avgVal === '' || avgVal === null || isNaN(avgVal)) {
+        return {
+            predikat: '-',
+            keterangan: '-',
+            catatan: 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.'
+        };
+    }
+
+    const val = parseFloat(avgVal);
+
+    if (val >= 90) {
+        return {
+            predikat: 'A',
+            keterangan: 'Sangat Baik',
+            catatan: 'Ananda menunjukkan penguasaan kompetensi yang sangat baik secara menyeluruh pada seluruh mata pelajaran. Ananda konsisten melampaui kriteria ketercapaian tujuan pembelajaran, aktif dalam proses belajar, serta mampu menerapkan pemahaman konsep dengan sangat optimal. Pertahankan prestasi gemilang ini dan terus kembangkan potensi diri di masa mendatang.'
+        };
+    } else if (val >= 81) {
+        return {
+            predikat: 'B',
+            keterangan: 'Baik',
+            catatan: 'Ananda menunjukkan penguasaan kompetensi yang baik pada sebagian besar mata pelajaran. Ananda telah memenuhi kriteria ketercapaian tujuan pembelajaran dengan stabil dan mampu mengikuti kegiatan belajar secara positif. Terus tingkatkan ketelitian dan motivasi belajar agar dapat meraih hasil yang lebih maksimal.'
+        };
+    } else if (val >= 75) {
+        return {
+            predikat: 'C',
+            keterangan: 'Cukup',
+            catatan: 'Ananda menunjukkan penguasaan kompetensi yang cukup pada keseluruhan mata pelajaran. Ananda telah mencapai batas minimal ketercapaian tujuan pembelajaran, namun masih memerlukan peningkatan konsistensi dan pemahaman materi pada beberapa mata pelajaran tertentu. Diharapkan lebih aktif bertanya dan memperbanyak latihan mandiri.'
+        };
+    } else if (val >= 50) {
+        return {
+            predikat: 'D',
+            keterangan: 'Kurang',
+            catatan: 'Ananda menunjukkan penguasaan kompetensi yang masih kurang pada sebagian besar mata pelajaran dan belum mencapai kriteria ketercapaian tujuan pembelajaran secara optimal. Ananda memerlukan bimbingan intensif, pendampingan belajar secara berkala, serta evaluasi kebiasaan belajar bersama orang tua dan guru.'
+        };
+    } else {
+        return {
+            predikat: 'E',
+            keterangan: 'Sangat Kurang',
+            catatan: 'Ananda menunjukkan penguasaan kompetensi yang sangat kurang pada hampir seluruh mata pelajaran dan belum memenuhi kriteria minimal ketuntasan belajar. Diperlukan perhatian khusus, pendampingan belajar secara intensif dari pihak sekolah dan orang tua, serta program remedial terstruktur untuk mengejar ketertinggalan materi.'
+        };
+    }
+}
+
+// Menghitung ringkasan nilai keseluruhan dari objek mapel (untuk cetak & impor CSV)
+function computeMapelSummaryFromObj(mapelObj) {
+    const allMapel = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
+    let total = 0;
+    let count = 0;
+
+    allMapel.forEach(m => {
+        const val = mapelObj?.[m]?.nilai;
+        if (val !== '' && val !== null && val !== undefined && !isNaN(val)) {
+            total += parseFloat(val);
+            count++;
+        }
+    });
+
+    if (count === 0) {
+        return {
+            total: 0,
+            count: 0,
+            rataRata: '',
+            predikat: '-',
+            keterangan: '-',
+            catatan: 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.'
+        };
+    }
+
+    const rataRata = parseFloat((total / count).toFixed(2));
+    const overall = getOverallAverageDetails(rataRata);
+
+    return {
+        total,
+        count,
+        rataRata,
+        predikat: overall.predikat,
+        keterangan: overall.keterangan,
+        catatan: overall.catatan
+    };
+}
+
+// Memperbarui ringkasan total nilai, rata-rata keseluruhan & catatan wali kelas otomatis di editor
+function recalculateAllMapelSummary(autoUpdateCatatan = true) {
+    const allMapel = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
+    let total = 0;
+    let count = 0;
+
+    allMapel.forEach(m => {
+        const el = document.getElementById(`input-nilai-${m}`);
+        if (el && el.value !== '' && !isNaN(el.value)) {
+            total += parseFloat(el.value);
+            count++;
+        }
+    });
+
+    const rataRata = count > 0 ? parseFloat((total / count).toFixed(2)) : '';
+    const overall = getOverallAverageDetails(rataRata);
+
+    const elTotal = document.getElementById('summary-total-nilai');
+    const elAvg = document.getElementById('summary-rata-rata');
+    const elPred = document.getElementById('summary-predikat-keseluruhan');
+
+    if (elTotal) elTotal.innerText = count > 0 ? total : '-';
+    if (elAvg) elAvg.innerText = count > 0 ? rataRata : '-';
+    if (elPred) {
+        elPred.innerText = count > 0 ? `${overall.predikat} (${overall.keterangan})` : '-';
+    }
+
+    if (autoUpdateCatatan && count > 0) {
+        const catatanEl = document.getElementById('catatan-guru');
+        if (catatanEl) {
+            catatanEl.value = overall.catatan;
+        }
+    }
+
+    return { total, count, rataRata, ...overall };
+}
+
+function terapkanCatatanOtomatis() {
+    const summary = recalculateAllMapelSummary(true);
+    if (summary.count === 0) {
+        alert('Belum ada nilai mata pelajaran yang terisi untuk menghasilkan catatan otomatis.');
+        return;
+    }
+    alert(`Catatan Wali Kelas berhasil diperbarui otomatis sesuai Rata-Rata ${summary.rataRata} (Predikat ${summary.predikat} - ${summary.keterangan})!`);
+}
+
 // === KALKULATOR RATA-RATA OTOMATIS MAPEL (3x UH + UTS + UAS) ===
-function updateRowCalc(mapelKey) {
+function updateRowCalc(mapelKey, skipSummary = false) {
     const parseVal = (id) => {
         const el = document.getElementById(id);
         if (!el || el.value === '' || isNaN(el.value)) return null;
@@ -1960,6 +2090,10 @@ function updateRowCalc(mapelKey) {
     if (predEl) predEl.innerText = details.predikat;
     if (capEl) capEl.innerText = details.capaian;
     if (rekEl) rekEl.innerText = details.rekomendasi;
+
+    if (!skipSummary) {
+        recalculateAllMapelSummary(true);
+    }
 }
 
 function loadRaporEditor() {
@@ -1991,6 +2125,8 @@ function loadRaporEditor() {
         nilaiData.siswaUid = siswa.uid;
     }
 
+    const summaryInit = computeMapelSummaryFromObj(nilaiData.mapel);
+
     if (!Array.isArray(nilaiData.ekstra)) {
         nilaiData.ekstra = [
             { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
@@ -1999,7 +2135,9 @@ function loadRaporEditor() {
         ];
     }
     if (!nilaiData.absensi) nilaiData.absensi = { sakit: '0', izin: '0', alpa: '0' };
-    if (!nilaiData.catatan) nilaiData.catatan = 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.';
+    if (!nilaiData.catatan) {
+        nilaiData.catatan = summaryInit.count > 0 ? summaryInit.catatan : 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.';
+    }
     if (!nilaiData.keputusan) nilaiData.keputusan = siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas';
 
     const rank = getSiswaRank(siswa);
@@ -2140,6 +2278,22 @@ function loadRaporEditor() {
                 </table>
             </div>
 
+            <!-- RINGKASAN TOTAL NILAI & RATA-RATA KESELURUHAN MAPEL -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-gradient-to-r from-blue-950/60 to-slate-900/90 p-3.5 rounded-xl border border-blue-500/30 text-xs">
+                <div class="bg-slate-950/60 p-2.5 rounded-lg border border-slate-800">
+                    <span class="text-slate-400 text-[11px] block">Jumlah Total Nilai Rapor</span>
+                    <span id="summary-total-nilai" class="text-lg font-black text-white">${summaryInit.count > 0 ? summaryInit.total : '-'}</span>
+                </div>
+                <div class="bg-slate-950/60 p-2.5 rounded-lg border border-slate-800">
+                    <span class="text-slate-400 text-[11px] block">Nilai Rata-Rata Keseluruhan Mapel</span>
+                    <span id="summary-rata-rata" class="text-lg font-black text-amber-400">${summaryInit.count > 0 ? summaryInit.rataRata : '-'}</span>
+                </div>
+                <div class="bg-slate-950/60 p-2.5 rounded-lg border border-slate-800">
+                    <span class="text-slate-400 text-[11px] block">Predikat Rata-Rata Keseluruhan</span>
+                    <span id="summary-predikat-keseluruhan" class="text-sm font-extrabold text-emerald-400 mt-1 block">${summaryInit.count > 0 ? `${summaryInit.predikat} (${summaryInit.keterangan})` : '-'}</span>
+                </div>
+            </div>
+
             <div class="pt-2">
                 <p class="text-xs font-bold text-slate-200 mb-2 uppercase">Kelompok C : Ekstrakurikuler</p>
                 <table class="w-full text-left text-xs text-slate-300 border-collapse">
@@ -2194,7 +2348,12 @@ function loadRaporEditor() {
             </div>
 
             <div class="pt-2">
-                <p class="text-xs font-bold text-slate-200 mb-2 uppercase">Kelompok E : Catatan Wali Kelas / Guru</p>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <p class="text-xs font-bold text-slate-200 uppercase">Kelompok E : Catatan Wali Kelas / Guru (Otomatis Sesuai Rata-Rata Nilai)</p>
+                    <button type="button" onclick="terapkanCatatanOtomatis()" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold rounded-lg flex items-center gap-1">
+                        <i data-lucide="sparkles" class="w-3 h-3"></i> Perbarui Redaksi Otomatis
+                    </button>
+                </div>
                 <textarea id="catatan-guru" rows="3" class="w-full p-3 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs leading-relaxed focus:outline-none focus:border-blue-500">${nilaiData.catatan}</textarea>
             </div>
 
@@ -2251,7 +2410,7 @@ function saveRaporNilai() {
     const targetMapel = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
 
     targetMapel.forEach(m => {
-        updateRowCalc(m);
+        updateRowCalc(m, true);
         const parseVal = (id) => {
             const el = document.getElementById(id);
             if (!el || el.value === '' || isNaN(el.value)) return '';
@@ -2278,6 +2437,11 @@ function saveRaporNilai() {
         };
     });
 
+    const summary = computeMapelSummaryFromObj(nilaiObj.mapel);
+    nilaiObj.totalNilai = summary.total;
+    nilaiObj.rataRata = summary.rataRata;
+    nilaiObj.predikatKeseluruhan = summary.predikat;
+
     nilaiObj.ekstra = [0, 1, 2].map(idx => ({
         nama: document.getElementById(`ekstra-nama-${idx}`)?.value || '',
         predikat: document.getElementById(`ekstra-predikat-${idx}`)?.value || 'A',
@@ -2290,7 +2454,9 @@ function saveRaporNilai() {
         alpa: document.getElementById('abs-alpa')?.value || '0'
     };
 
-    nilaiObj.catatan = document.getElementById('catatan-guru')?.value || '';
+    const catatanInput = document.getElementById('catatan-guru')?.value.trim() || '';
+    nilaiObj.catatan = catatanInput || summary.catatan;
+
     const kepEl = document.getElementById('keputusan-sekolah');
     if (kepEl) nilaiObj.keputusan = kepEl.value;
 
@@ -2356,6 +2522,10 @@ function printRaporF4() {
         : `<strong>( ..................................... )</strong>`;
 
     const nilaiObj = db.nilai.find(n => isNilaiMatchSiswa(n, siswa)) || { mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
+    const summaryCetak = computeMapelSummaryFromObj(nilaiObj.mapel);
+    const catatanFinalCetak = (nilaiObj.catatan && nilaiObj.catatan.trim() !== '')
+        ? nilaiObj.catatan
+        : summaryCetak.catatan;
     const isGenap = db.sekolah.semester.includes('2') || db.sekolah.semester.toLowerCase().includes('genap');
 
     const printWin = window.open('', '_blank');
@@ -2404,6 +2574,11 @@ function printRaporF4() {
                     vertical-align: middle;
                     height: 31px;
                 }
+                table.summary-table td {
+                    height: auto !important;
+                    padding: 4.5px 6px !important;
+                    background-color: #fafafa;
+                }
                 .title-sec {
                     font-weight: bold;
                     font-size: 9.5pt;
@@ -2418,6 +2593,7 @@ function printRaporF4() {
                     font-size: 9.5pt;
                     line-height: 1.35;
                     margin-bottom: 8px;
+                    text-align: justify;
                 }
                 .ttd-grid {
                     width: 100%;
@@ -2520,6 +2696,18 @@ function printRaporF4() {
                 </tbody>
             </table>
 
+            <table class="data-table summary-table">
+                <tbody>
+                    <tr>
+                        <td width="27%" style="font-weight:bold;">JUMLAH TOTAL NILAI</td>
+                        <td width="6%" style="text-align:center; font-weight:bold;">${summaryCetak.count > 0 ? summaryCetak.total : '-'}</td>
+                        <td width="30%" style="font-weight:bold; text-align:right;">RATA-RATA KESELURUHAN MAPEL</td>
+                        <td width="10%" style="text-align:center; font-weight:bold;">${summaryCetak.count > 0 ? summaryCetak.rataRata : '-'}</td>
+                        <td style="text-align:center; font-weight:bold;">Predikat: ${summaryCetak.count > 0 ? `${summaryCetak.predikat} (${summaryCetak.keterangan})` : '-'}</td>
+                    </tr>
+                </tbody>
+            </table>
+
             <!-- HALAMAN 2: EKSTRAKURIKULER, KETIDAKHADIRAN, CATATAN WALI KELAS, KEPUTUSAN & TTD -->
             <div style="page-break-before: always; padding-top: 4mm;">
                 <div class="title-sec">C. EKSTRAKURIKULER</div>
@@ -2556,7 +2744,7 @@ function printRaporF4() {
                     <div style="width: 64%;">
                         <div class="title-sec">E. CATATAN WALI KELAS</div>
                         <div class="box-catatan">
-                            ${nilaiObj.catatan || 'Tingkatkan terus prestasi belajar dan semangat belajarmu.'}
+                            ${catatanFinalCetak}
                         </div>
                     </div>
                 </div>
@@ -3535,6 +3723,13 @@ function uploadFormNilaiCSV(e) {
 
                 nilaiObj.mapel[m] = { kkm: 75, uh1, uh2, uh3, uts, uas, nilai: avg };
             });
+
+            const summary = computeMapelSummaryFromObj(nilaiObj.mapel);
+            nilaiObj.totalNilai = summary.total;
+            nilaiObj.rataRata = summary.rataRata;
+            nilaiObj.predikatKeseluruhan = summary.predikat;
+            nilaiObj.catatan = summary.catatan;
+
             db.nilai.push(nilaiObj);
             terupdate++;
         }
