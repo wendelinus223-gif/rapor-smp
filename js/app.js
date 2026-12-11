@@ -74,6 +74,7 @@ const DEFAULT_SCHOOL_DATA = {
     nilai: [
         {
             nisn: '0113456789',
+            siswaUid: 'SIS-50302030-IX-1',
             mapel: {
                 'Pendidikan Agama & Budi Pekerti': { kkm: 75, uh1: 95, uh2: 95, uh3: 95, uts: 95, uas: 95, nilai: 95 },
                 'Pendidikan Pancasila dan Kewarganegaraan': { kkm: 75, uh1: 88, uh2: 88, uh3: 88, uts: 88, uas: 88, nilai: 88 },
@@ -113,6 +114,36 @@ const DEFAULT_MULTI_DB = {
     }
 };
 
+// Helper mengecek apakah NIS/NISN merupakan tanda kosong / belum ada ('-')
+function isBlankId(val) {
+    const s = String(val ?? '').trim();
+    return s === '' || s === '-' || s === '--' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined';
+}
+
+// Helper format tampilan NIS / NISN agar selalu bersih ('-' jika kosong)
+function formatDisplayId(val) {
+    return isBlankId(val) ? '-' : String(val).trim();
+}
+
+// Helper kunci relasi internal unik per siswa (memakai NISN asli jika ada, atau UID jika NISN bertanda '-')
+function getSiswaRelationKey(siswa) {
+    if (!siswa) return '';
+    if (!isBlankId(siswa.nisn)) return String(siswa.nisn).trim();
+    return String(siswa.uid || '').trim();
+}
+
+// Helper mencocokkan objek nilai milik siswa tertentu secara akurat (aman untuk NISN = '-')
+function isNilaiMatchSiswa(nilaiObj, siswa) {
+    if (!nilaiObj || !siswa) return false;
+    if (nilaiObj.siswaUid && siswa.uid) {
+        return String(nilaiObj.siswaUid).trim() === String(siswa.uid).trim();
+    }
+    if (!isBlankId(siswa.nisn) && !isBlankId(nilaiObj.nisn)) {
+        return String(nilaiObj.nisn).trim() === String(siswa.nisn).trim();
+    }
+    return String(nilaiObj.nisn || '').trim() === String(siswa.uid || '').trim();
+}
+
 // Pembersih karakter terlarang & nilai undefined agar Firebase tidak menolak data
 function sanitizeFirebaseKeys(obj) {
     if (obj === undefined) return null;
@@ -142,7 +173,7 @@ function toCleanArray(val) {
     return [];
 }
 
-// Fungsi normalisasi struktur data SMP, pemberian UID unik & pembersih duplikat nilai berdasarkan NISN
+// Fungsi normalisasi struktur data SMP, pemberian UID unik & pembersih duplikat nilai
 function normalizeSchoolData(schoolObj, npsnKey) {
     if (!schoolObj) return null;
     if (!schoolObj.status) schoolObj.status = 'active';
@@ -151,14 +182,19 @@ function normalizeSchoolData(schoolObj, npsnKey) {
     if (!schoolObj.sekolah) schoolObj.sekolah = { namaSekolah: 'Sekolah', npsn: npsnKey };
 
     schoolObj.siswa = toCleanArray(schoolObj.siswa);
+    const usedUids = new Set();
+
     schoolObj.siswa.forEach((s, idx) => {
         if (s) {
             s.kelas = String(s.kelas || 'VII').trim().toUpperCase();
-            s.nisn = String(s.nisn || `AUTO-${npsnKey}-${idx + 1}`).trim();
-            s.nis = String(s.nis || '-').trim();
-            if (!s.uid) {
-                s.uid = `SIS-${npsnKey}-${s.kelas}-${s.nisn}-${idx}`;
+            s.nisn = isBlankId(s.nisn) ? '-' : String(s.nisn).trim();
+            s.nis = isBlankId(s.nis) ? '-' : String(s.nis).trim();
+
+            if (!s.uid || usedUids.has(s.uid)) {
+                const baseId = !isBlankId(s.nisn) ? s.nisn : `NONISN-${idx + 1}`;
+                s.uid = `SIS-${npsnKey}-${s.kelas}-${baseId}-${idx}`;
             }
+            usedUids.add(s.uid);
         }
     });
 
@@ -167,7 +203,7 @@ function normalizeSchoolData(schoolObj, npsnKey) {
         schoolObj.absensiBulanan = {};
     }
 
-    // Deduplikasi data nilai berdasarkan NISN: selalu ambil entri yang memiliki nilai terisi terbanyak
+    // Deduplikasi data nilai berdasarkan kunci unik siswa (UID / NISN)
     const rawNilai = toCleanArray(schoolObj.nilai);
     const nilaiMap = new Map();
     const hitungTerisi = (item) => {
@@ -176,21 +212,32 @@ function normalizeSchoolData(schoolObj, npsnKey) {
     };
 
     rawNilai.forEach(n => {
-        if (!n || !n.nisn) return;
-        const cleanNisn = String(n.nisn).trim();
-        n.nisn = cleanNisn;
+        if (!n) return;
+        const rawKey = String(n.siswaUid || n.nisn || '').trim();
+        if (!rawKey || rawKey === '-') return;
+
+        // Tautkan siswaUid jika cocok dengan salah satu siswa
+        if (!n.siswaUid) {
+            const matchedSiswa = schoolObj.siswa.find(s =>
+                (!isBlankId(s.nisn) && String(s.nisn).trim() === rawKey) ||
+                String(s.uid).trim() === rawKey
+            );
+            if (matchedSiswa) n.siswaUid = matchedSiswa.uid;
+        }
+
+        const dedupKey = String(n.siswaUid || rawKey).trim();
 
         if (n.mapel && n.mapel['Prakarya/Informatika']) {
             n.mapel['Prakarya - Informatika'] = n.mapel['Prakarya/Informatika'];
             delete n.mapel['Prakarya/Informatika'];
         }
 
-        if (!nilaiMap.has(cleanNisn)) {
-            nilaiMap.set(cleanNisn, n);
+        if (!nilaiMap.has(dedupKey)) {
+            nilaiMap.set(dedupKey, n);
         } else {
-            const existing = nilaiMap.get(cleanNisn);
+            const existing = nilaiMap.get(dedupKey);
             if (hitungTerisi(n) >= hitungTerisi(existing)) {
-                nilaiMap.set(cleanNisn, n);
+                nilaiMap.set(dedupKey, n);
             }
         }
     });
@@ -356,8 +403,7 @@ function saveDB(onSuccessOrScope) {
         if (currentUserRole === 'wali' && currentWaliKelas && currentNpsn && scope !== 'full') {
             const kelasSaya = currentWaliKelas;
             const siswaKelasSaya = (db.siswa || []).filter(s => s.kelas === kelasSaya);
-            const nisnSetSaya = new Set(siswaKelasSaya.map(s => String(s.nisn).trim()));
-            const nilaiKelasSaya = (db.nilai || []).filter(n => nisnSetSaya.has(String(n.nisn).trim()));
+            const nilaiKelasSaya = (db.nilai || []).filter(n => siswaKelasSaya.some(s => isNilaiMatchSiswa(n, s)));
             const waliObjSaya = (db.wali || []).find(w => w.kelas === kelasSaya);
             const admKelasSaya = (db.administrasi || []).filter(a => a.kelas === kelasSaya);
 
@@ -369,9 +415,8 @@ function saveDB(onSuccessOrScope) {
                 const otherSiswa = srvSiswa.filter(s => s && String(s.kelas).trim().toUpperCase() !== kelasSaya);
                 serverSchool.siswa = [...otherSiswa, ...siswaKelasSaya];
 
-                const otherSiswaNisn = new Set(otherSiswa.map(s => String(s.nisn).trim()));
                 const srvNilai = toCleanArray(serverSchool.nilai);
-                const otherNilai = srvNilai.filter(n => n && otherSiswaNisn.has(String(n.nisn).trim()));
+                const otherNilai = srvNilai.filter(n => n && otherSiswa.some(os => isNilaiMatchSiswa(n, os)));
                 serverSchool.nilai = [...otherNilai, ...nilaiKelasSaya];
 
                 const srvWali = toCleanArray(serverSchool.wali);
@@ -389,9 +434,10 @@ function saveDB(onSuccessOrScope) {
                 if (db.absensiBulanan) {
                     Object.keys(db.absensiBulanan).forEach(bulan => {
                         if (!serverSchool.absensiBulanan[bulan]) serverSchool.absensiBulanan[bulan] = {};
-                        nisnSetSaya.forEach(nisn => {
-                            if (db.absensiBulanan[bulan]?.[nisn]) {
-                                serverSchool.absensiBulanan[bulan][nisn] = db.absensiBulanan[bulan][nisn];
+                        siswaKelasSaya.forEach(s => {
+                            const rKey = getSiswaRelationKey(s);
+                            if (db.absensiBulanan[bulan]?.[rKey]) {
+                                serverSchool.absensiBulanan[bulan][rKey] = db.absensiBulanan[bulan][rKey];
                             }
                         });
                     });
@@ -467,7 +513,7 @@ function tarikDataDariServer() {
             renderView();
 
             const jmlNilaiIX = db.nilai.filter(n => {
-                const sw = db.siswa.find(s => String(s.nisn) === String(n.nisn));
+                const sw = db.siswa.find(s => isNilaiMatchSiswa(n, s));
                 return sw && sw.kelas === 'IX';
             }).length;
 
@@ -502,7 +548,7 @@ function getActiveFilteredSiswa() {
     return db.siswa;
 }
 
-// Helper untuk mendapatkan objek siswa yang sedang aktif dipilih (konsisten via UID maupun index)
+// Helper untuk mendapatkan objek siswa yang sedang aktif dipilih (konsisten via UID)
 function getSelectedSiswa() {
     if (!db || !Array.isArray(db.siswa) || db.siswa.length === 0) return null;
     const filteredList = getActiveFilteredSiswa();
@@ -520,14 +566,14 @@ function getSelectedSiswa() {
     }
 
     const candidate = db.siswa[currentSiswaIndex];
-    if (candidate && filteredList.some(s => String(s.nisn) === String(candidate.nisn))) {
+    if (candidate && filteredList.some(s => s.uid === candidate.uid)) {
         currentSiswaUid = candidate.uid;
         return candidate;
     }
 
     const firstSiswa = filteredList[0];
     currentSiswaUid = firstSiswa.uid;
-    currentSiswaIndex = db.siswa.findIndex(s => String(s.nisn) === String(firstSiswa.nisn));
+    currentSiswaIndex = db.siswa.findIndex(s => s.uid === firstSiswa.uid);
     return firstSiswa;
 }
 
@@ -923,7 +969,7 @@ function calculateRanksForKelas(kelasTarget) {
     const siswaInKelas = db.siswa.filter(s => s.kelas === kelasTarget);
     
     const siswaTotals = siswaInKelas.map(siswa => {
-        const nilaiObj = Array.isArray(db.nilai) ? db.nilai.find(n => String(n.nisn) === String(siswa.nisn)) : null;
+        const nilaiObj = Array.isArray(db.nilai) ? db.nilai.find(n => isNilaiMatchSiswa(n, siswa)) : null;
         let total = 0;
         let count = 0;
         if (nilaiObj && nilaiObj.mapel) {
@@ -934,14 +980,14 @@ function calculateRanksForKelas(kelasTarget) {
                 }
             });
         }
-        return { nisn: siswa.nisn, total, count };
+        return { uid: siswa.uid, total, count };
     });
 
     siswaTotals.sort((a, b) => b.total - a.total);
 
     const ranks = {};
     siswaTotals.forEach((item, index) => {
-        ranks[item.nisn] = item.total > 0 ? (index + 1) : '-';
+        ranks[item.uid] = item.total > 0 ? (index + 1) : '-';
     });
 
     return ranks;
@@ -950,7 +996,7 @@ function calculateRanksForKelas(kelasTarget) {
 function getSiswaRank(siswa) {
     if (!siswa) return '-';
     const ranks = calculateRanksForKelas(siswa.kelas);
-    const r = ranks[siswa.nisn];
+    const r = ranks[siswa.uid];
     return r !== undefined ? r : '-';
 }
 
@@ -958,7 +1004,7 @@ function checkKelengkapanSiswa(siswa) {
     if (!siswa) return { status: false, persentase: 0 };
     
     const listMapel = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
-    const nilaiObj = Array.isArray(db.nilai) ? db.nilai.find(n => String(n.nisn) === String(siswa.nisn)) : null;
+    const nilaiObj = Array.isArray(db.nilai) ? db.nilai.find(n => isNilaiMatchSiswa(n, siswa)) : null;
     if (!nilaiObj || !nilaiObj.mapel) return { status: false, persentase: 0 };
 
     let terisi = 0;
@@ -1061,7 +1107,7 @@ function initDashboardData() {
     let totalNilaiMasuk = 0;
 
     targetSiswaList.forEach(s => {
-        const n = db.nilai.find(x => String(x.nisn) === String(s.nisn));
+        const n = db.nilai.find(x => isNilaiMatchSiswa(x, s));
         if (n && n.mapel) {
             Object.values(n.mapel).forEach(m => {
                 if (m.nilai !== '' && m.nilai !== null && !isNaN(m.nilai)) {
@@ -1119,12 +1165,12 @@ function initDashboardData() {
 function initSampulData() {
     if (!db) return;
     const filteredSiswa = getActiveFilteredSiswa();
-    const siswa = getSelectedSiswa() || { nama: '................', nis: '....', nisn: '....' };
+    const siswa = getSelectedSiswa() || { nama: '................', nis: '-', nisn: '-' };
     
     const selectSampul = document.getElementById('sampul-siswa-select');
     if (selectSampul) {
         selectSampul.innerHTML = filteredSiswa.map((s) => {
-            const actualIndex = db.siswa.findIndex(x => String(x.nisn) === String(s.nisn));
+            const actualIndex = db.siswa.findIndex(x => x.uid === s.uid);
             return `<option value="${actualIndex}" ${actualIndex === currentSiswaIndex ? 'selected' : ''}>${s.nama} (Kelas ${s.kelas})</option>`;
         }).join('');
     }
@@ -1138,7 +1184,7 @@ function initSampulData() {
 
     if (elLogo) elLogo.src = db.sekolah.logoUrl;
     if (elNama) elNama.innerText = siswa.nama;
-    if (elNis) elNis.innerText = `${siswa.nis} / ${siswa.nisn}`;
+    if (elNis) elNis.innerText = `${formatDisplayId(siswa.nis)} / ${formatDisplayId(siswa.nisn)}`;
     if (elYayasan) elYayasan.innerText = db.sekolah.pemerintahYayasan;
     if (elSekolah) elSekolah.innerText = db.sekolah.namaSekolah;
     if (elTahun) elTahun.innerText = `TAHUN AJARAN ${db.sekolah.tahunAjaran}`;
@@ -1150,7 +1196,7 @@ function printSampulF4() {
         alert("Data sekolah belum dimuat.");
         return;
     }
-    const siswa = getSelectedSiswa() || { nama: '................', nis: '....', nisn: '....', kelas: '-' };
+    const siswa = getSelectedSiswa() || { nama: '................', nis: '-', nisn: '-', kelas: '-' };
     const sek = db.sekolah;
     const logoSrc = new URL(sek.logoUrl || 'assets/img/logo-tutwuri.png', window.location.href).href;
 
@@ -1219,7 +1265,7 @@ function printSampulF4() {
                 <p class="label-siswa">Nama Peserta Didik :</p>
                 <p class="nama-siswa">${siswa.nama}</p>
                 <p class="label-siswa">NIS / NISN :</p>
-                <p class="nis-siswa">${siswa.nis} / ${siswa.nisn}</p>
+                <p class="nis-siswa">${formatDisplayId(siswa.nis)} / ${formatDisplayId(siswa.nisn)}</p>
             </div>
 
             <div style="width: 100%; padding-bottom: 10px;">
@@ -1385,7 +1431,7 @@ function initSiswaTable() {
                     <div>${s.nama}</div>
                     <div class="mt-1">${badgeKelengkapan}</div>
                 </td>
-                <td class="p-3">${s.nis} / ${s.nisn}</td>
+                <td class="p-3">${formatDisplayId(s.nis)} / ${formatDisplayId(s.nisn)}</td>
                 <td class="p-3 font-bold text-blue-400">Kelas ${s.kelas}</td>
                 <td class="p-3 text-center">
                     <span class="px-2.5 py-1 rounded-full text-xs font-extrabold ${rank !== '-' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-slate-800 text-slate-500'}">
@@ -1445,7 +1491,7 @@ function printLembarIdentitas(uidOrIdx) {
             <h2>KETERANGAN TENTANG DIRI PESERTA DIDIK</h2>
             <table>
                 <tr><td width="30">1.</td><td width="200">Nama Peserta Didik (Lengkap)</td><td width="10">:</td><td style="font-weight:bold;">${s.nama}</td></tr>
-                <tr><td>2.</td><td>NIS / NISN</td><td>:</td><td>${s.nis} / ${s.nisn}</td></tr>
+                <tr><td>2.</td><td>NIS / NISN</td><td>:</td><td>${formatDisplayId(s.nis)} / ${formatDisplayId(s.nisn)}</td></tr>
                 <tr><td>3.</td><td>Tempat, Tanggal Lahir</td><td>:</td><td>${s.ttl}</td></tr>
                 <tr><td>4.</td><td>Jenis Kelamin</td><td>:</td><td>${s.jk}</td></tr>
                 <tr><td>5.</td><td>Agama</td><td>:</td><td>${s.agama}</td></tr>
@@ -1536,8 +1582,8 @@ function initCapaianData() {
             selectSiswa.innerHTML = `<option value="-1">-- Tidak ada siswa di kelas ini --</option>`;
         } else {
             selectSiswa.innerHTML = filteredSiswa.map((s) => {
-                const actualIndex = db.siswa.findIndex(x => String(x.nisn) === String(s.nisn));
-                const isSelected = activeSiswa && String(activeSiswa.nisn) === String(s.nisn);
+                const actualIndex = db.siswa.findIndex(x => x.uid === s.uid);
+                const isSelected = activeSiswa && activeSiswa.uid === s.uid;
                 return `<option value="${actualIndex}" ${isSelected ? 'selected' : ''}>${s.nama} (Kelas ${s.kelas})</option>`;
             }).join('');
         }
@@ -1589,7 +1635,7 @@ function setKelasFilter(val) {
     const filtered = getActiveFilteredSiswa();
     if (filtered.length > 0) {
         currentSiswaUid = filtered[0].uid;
-        currentSiswaIndex = db.siswa.findIndex(s => String(s.nisn) === String(filtered[0].nisn));
+        currentSiswaIndex = db.siswa.findIndex(s => s.uid === filtered[0].uid);
     } else {
         currentSiswaUid = null;
         currentSiswaIndex = 0;
@@ -1614,10 +1660,9 @@ function openSiswaModal(uidOrIdx) {
             : "Tambah Peserta Didik Baru";
         document.getElementById('form-full-siswa').reset();
 
-        const kelasPrefix = currentUserRole === 'wali' ? currentWaliKelas : '7';
-        const unikSuffix = String(Date.now()).slice(-4);
-        document.getElementById('f-nis').value = `2026${kelasPrefix}${unikSuffix}`;
-        document.getElementById('f-nisn').value = `011${String(Math.floor(1000000 + Math.random() * 8999999))}`;
+        // Default '-' jika siswa belum memiliki NIS / NISN
+        document.getElementById('f-nis').value = '-';
+        document.getElementById('f-nisn').value = '-';
 
         if (currentUserRole === 'wali' && selectKelas) {
             selectKelas.value = currentWaliKelas;
@@ -1643,8 +1688,8 @@ function openSiswaModal(uidOrIdx) {
 
         document.getElementById('f-nama').value = s.nama || '';
         if (selectKelas) selectKelas.value = s.kelas || 'VII';
-        document.getElementById('f-nis').value = s.nis || '';
-        document.getElementById('f-nisn').value = s.nisn || '';
+        document.getElementById('f-nis').value = formatDisplayId(s.nis);
+        document.getElementById('f-nisn').value = formatDisplayId(s.nisn);
         document.getElementById('f-ttl').value = s.ttl || '';
         document.getElementById('f-jk').value = s.jk || 'Laki-Laki';
         document.getElementById('f-agama').value = s.agama || '';
@@ -1684,13 +1729,20 @@ function saveFullSiswa(e) {
     const isNew = editKey === 'NEW' || editKey === '-1';
 
     const targetKelas = currentUserRole === 'wali' ? currentWaliKelas : document.getElementById('f-kelas').value;
-    const newNisn = document.getElementById('f-nisn').value.trim();
-    const newNis = document.getElementById('f-nis').value.trim();
+    const rawNisn = document.getElementById('f-nisn').value.trim();
+    const rawNis = document.getElementById('f-nis').value.trim();
 
-    const duplicateNisn = db.siswa.find(s => String(s.nisn).trim() === newNisn && (isNew || s.uid !== editKey));
-    if (duplicateNisn) {
-        alert(`NISN ${newNisn} sudah digunakan oleh siswa "${duplicateNisn.nama}" (Kelas ${duplicateNisn.kelas}). Harap gunakan NISN yang berbeda!`);
-        return;
+    // Jika kosong atau '-', simpan sebagai '-' dan izinkan dipakai oleh banyak siswa
+    const newNisn = isBlankId(rawNisn) ? '-' : rawNisn;
+    const newNis = isBlankId(rawNis) ? '-' : rawNis;
+
+    // Cek duplikat HANYA jika NISN berisi nomor asli (bukan '-')
+    if (!isBlankId(newNisn)) {
+        const duplicateNisn = db.siswa.find(s => !isBlankId(s.nisn) && String(s.nisn).trim() === newNisn && (isNew || s.uid !== editKey));
+        if (duplicateNisn) {
+            alert(`NISN ${newNisn} sudah digunakan oleh siswa "${duplicateNisn.nama}" (Kelas ${duplicateNisn.kelas}). Jika belum memiliki NISN, isi dengan tanda (-).`);
+            return;
+        }
     }
 
     if (isNew) {
@@ -1735,11 +1787,12 @@ function saveFullSiswa(e) {
             return;
         }
 
-        const oldNisn = db.siswa[targetIdx].nisn;
-        const fixedUid = db.siswa[targetIdx].uid || `SIS-${currentNpsn}-${targetKelas}-${newNisn}-${targetIdx}`;
+        const oldSiswa = { ...db.siswa[targetIdx] };
+        const oldRelKey = getSiswaRelationKey(oldSiswa);
+        const fixedUid = oldSiswa.uid || `SIS-${currentNpsn}-${targetKelas}-${Date.now()}-${targetIdx}`;
 
         db.siswa[targetIdx] = {
-            ...db.siswa[targetIdx],
+            ...oldSiswa,
             uid: fixedUid,
             nama: document.getElementById('f-nama').value.trim(),
             kelas: targetKelas,
@@ -1765,10 +1818,28 @@ function saveFullSiswa(e) {
             pekerjaanWali: document.getElementById('f-pekerjaanWali').value.trim()
         };
 
-        if (oldNisn !== newNisn && Array.isArray(db.nilai)) {
-            const nilaiRef = db.nilai.find(n => String(n.nisn).trim() === String(oldNisn).trim());
-            if (nilaiRef) nilaiRef.nisn = newNisn;
+        const updatedSiswa = db.siswa[targetIdx];
+        const newRelKey = getSiswaRelationKey(updatedSiswa);
+
+        // Perbarui referensi nilai jika NISN berubah dari '-' ke nomor asli atau sebaliknya
+        if (Array.isArray(db.nilai)) {
+            const nilaiRef = db.nilai.find(n => isNilaiMatchSiswa(n, oldSiswa));
+            if (nilaiRef) {
+                nilaiRef.siswaUid = fixedUid;
+                nilaiRef.nisn = newRelKey;
+            }
         }
+
+        // Perbarui referensi absensi bulanan jika kunci relasi berubah
+        if (oldRelKey !== newRelKey && db.absensiBulanan) {
+            Object.keys(db.absensiBulanan).forEach(bln => {
+                if (db.absensiBulanan[bln]?.[oldRelKey]) {
+                    db.absensiBulanan[bln][newRelKey] = db.absensiBulanan[bln][oldRelKey];
+                    delete db.absensiBulanan[bln][oldRelKey];
+                }
+            });
+        }
+
         currentSiswaUid = fixedUid;
         currentSiswaIndex = targetIdx;
     }
@@ -1790,10 +1861,18 @@ function deleteSiswa(uidOrIdx) {
         return;
     }
     if (confirm(`Hapus permanen data siswa "${db.siswa[idx].nama}" (Kelas ${db.siswa[idx].kelas})?`)) {
-        const deletedNisn = String(db.siswa[idx].nisn).trim();
+        const targetSiswa = db.siswa[idx];
+        const relKey = getSiswaRelationKey(targetSiswa);
         db.siswa.splice(idx, 1);
         if (Array.isArray(db.nilai)) {
-            db.nilai = db.nilai.filter(n => String(n.nisn).trim() !== deletedNisn);
+            db.nilai = db.nilai.filter(n => !isNilaiMatchSiswa(n, targetSiswa));
+        }
+        if (db.absensiBulanan && relKey) {
+            Object.keys(db.absensiBulanan).forEach(bln => {
+                if (db.absensiBulanan[bln]?.[relKey]) {
+                    delete db.absensiBulanan[bln][relKey];
+                }
+            });
         }
         getSelectedSiswa();
         saveDB(() => {
@@ -1888,11 +1967,13 @@ function loadRaporEditor() {
     if (!siswa) return `<p class="text-slate-400 p-4 text-center">Data siswa tidak ditemukan untuk kelas ini.</p>`;
 
     if (!Array.isArray(db.nilai)) db.nilai = [];
-    let nilaiData = db.nilai.find(n => String(n.nisn).trim() === String(siswa.nisn).trim());
+    let nilaiData = db.nilai.find(n => isNilaiMatchSiswa(n, siswa));
+    const relKey = getSiswaRelationKey(siswa);
 
     if (!nilaiData) {
         nilaiData = { 
-            nisn: String(siswa.nisn).trim(), 
+            nisn: relKey,
+            siswaUid: siswa.uid,
             mapel: {},
             ekstra: [
                 { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
@@ -1906,6 +1987,8 @@ function loadRaporEditor() {
         MAPEL_KOLOM_A.forEach(m => { nilaiData.mapel[m] = { kkm: 75, uh1: '', uh2: '', uh3: '', uts: '', uas: '', nilai: '' }; });
         MAPEL_KOLOM_B.forEach(m => { nilaiData.mapel[m] = { kkm: 75, uh1: '', uh2: '', uh3: '', uts: '', uas: '', nilai: '' }; });
         db.nilai.push(nilaiData);
+    } else if (!nilaiData.siswaUid) {
+        nilaiData.siswaUid = siswa.uid;
     }
 
     if (!Array.isArray(nilaiData.ekstra)) {
@@ -1995,7 +2078,7 @@ function loadRaporEditor() {
 
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs bg-slate-900/40 p-3 rounded-xl border border-slate-800">
             <div><span class="text-slate-400">Nama Siswa:</span> <p class="font-bold text-white">${siswa.nama}</p></div>
-            <div><span class="text-slate-400">NIS / NISN:</span> <p class="font-bold text-white">${siswa.nis} / ${siswa.nisn}</p></div>
+            <div><span class="text-slate-400">NIS / NISN:</span> <p class="font-bold text-white">${formatDisplayId(siswa.nis)} / ${formatDisplayId(siswa.nisn)}</p></div>
             <div><span class="text-slate-400">Kelas / Sem:</span> <p class="font-bold text-white">Kelas ${siswa.kelas} / ${db.sekolah.semester}</p></div>
             <div><span class="text-slate-400">Tahun Ajaran:</span> <p class="font-bold text-white">${db.sekolah.tahunAjaran}</p></div>
         </div>
@@ -2153,11 +2236,11 @@ function saveRaporNilai() {
     }
 
     if (!Array.isArray(db.nilai)) db.nilai = [];
-    const targetNisn = String(siswa.nisn).trim();
-    db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== targetNisn);
+    db.nilai = db.nilai.filter(n => !isNilaiMatchSiswa(n, siswa));
 
     const nilaiObj = {
-        nisn: targetNisn,
+        nisn: getSiswaRelationKey(siswa),
+        siswaUid: siswa.uid,
         mapel: {},
         ekstra: [],
         absensi: {},
@@ -2228,8 +2311,7 @@ function resetRaporNilai() {
 
     if (confirm(`Reset seluruh data nilai untuk ${siswa.nama}?`)) {
         if (!Array.isArray(db.nilai)) db.nilai = [];
-        const targetNisn = String(siswa.nisn).trim();
-        db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== targetNisn);
+        db.nilai = db.nilai.filter(n => !isNilaiMatchSiswa(n, siswa));
         saveDB(() => {
             alert(`Data nilai ${siswa.nama} berhasil di-reset!`);
             renderView();
@@ -2246,8 +2328,7 @@ function deleteRaporNilai() {
 
     if (confirm(`Hapus permanen data nilai rapor milik ${siswa.nama}?`)) {
         if (!Array.isArray(db.nilai)) db.nilai = [];
-        const targetNisn = String(siswa.nisn).trim();
-        db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== targetNisn);
+        db.nilai = db.nilai.filter(n => !isNilaiMatchSiswa(n, siswa));
         saveDB(() => {
             alert(`Data nilai rapor ${siswa.nama} berhasil dihapus!`);
             renderView();
@@ -2274,7 +2355,7 @@ function printRaporF4() {
         ? `<strong><u>${namaOrtuWali}</u></strong>`
         : `<strong>( ..................................... )</strong>`;
 
-    const nilaiObj = db.nilai.find(n => String(n.nisn).trim() === String(siswa.nisn).trim()) || { mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
+    const nilaiObj = db.nilai.find(n => isNilaiMatchSiswa(n, siswa)) || { mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
     const isGenap = db.sekolah.semester.includes('2') || db.sekolah.semester.toLowerCase().includes('genap');
 
     const printWin = window.open('', '_blank');
@@ -2374,7 +2455,7 @@ function printRaporF4() {
                     <td width="14%">Kelas</td><td width="2%">:</td><td width="22%">Kelas ${siswa.kelas}</td>
                 </tr>
                 <tr>
-                    <td>NIS / NISN</td><td>:</td><td>${siswa.nis} / ${siswa.nisn}</td>
+                    <td>NIS / NISN</td><td>:</td><td>${formatDisplayId(siswa.nis)} / ${formatDisplayId(siswa.nisn)}</td>
                     <td>Semester</td><td>:</td><td>${db.sekolah.semester}</td>
                 </tr>
                 <tr>
@@ -2488,25 +2569,25 @@ function printRaporF4() {
 
                 <table class="ttd-grid">
                     <tr>
-                        <td style="width: 50%;">
+                        <td style="width: ${isGenap ? '33%' : '50%'};">
                             Mengetahui,<br>Orang Tua / Wali Peserta Didik
                             <br><br><br><br>
                             ${ttdOrtuWaliHTML}
                         </td>
-                        <td style="width: 50%;">
-                            ${db.sekolah.tempatTanggalCetak}<br>Wali Kelas ${siswa.kelas}
+                        <td style="width: ${isGenap ? '33%' : '50%'};">
+                            ${!isGenap ? `${db.sekolah.tempatTanggalCetak}<br>` : '<br>'}Wali Kelas ${siswa.kelas}
                             <br><br><br><br>
                             <strong><u>${wali.nama}</u></strong><br>
                             NIP. ${wali.nip}
                         </td>
-                    </tr>
-                    <tr>
-                        <td colspan="2" style="padding-top: 18px; text-align: center;">
-                            Mengetahui,<br>Kepala Sekolah
+                        ${isGenap ? `
+                        <td style="width: 33%;">
+                            ${db.sekolah.tempatTanggalCetak}<br>Kepala Sekolah
                             <br><br><br><br>
                             <strong><u>${db.sekolah.kepsekNama}</u></strong><br>
                             NIP. ${db.sekolah.kepsekNip}
                         </td>
+                        ` : ''}
                     </tr>
                 </table>
             </div>
@@ -2741,20 +2822,21 @@ function renderAdministrasiAbsensi() {
     if (!db.absensiBulanan[selectedAbsenBulan]) db.absensiBulanan[selectedAbsenBulan] = {};
 
     tbody.innerHTML = siswaKelas.map((s, idx) => {
-        const rec = db.absensiBulanan[selectedAbsenBulan][s.nisn] || { sakit: 0, izin: 0, alpa: 0 };
+        const rKey = getSiswaRelationKey(s);
+        const rec = db.absensiBulanan[selectedAbsenBulan][rKey] || { sakit: 0, izin: 0, alpa: 0 };
         return `
             <tr class="border-b border-slate-800">
                 <td class="p-3">${idx + 1}</td>
                 <td class="p-3 font-semibold text-white">${s.nama}</td>
-                <td class="p-3 text-slate-400">${s.nis} / ${s.nisn}</td>
+                <td class="p-3 text-slate-400">${formatDisplayId(s.nis)} / ${formatDisplayId(s.nisn)}</td>
                 <td class="p-2 text-center">
-                    <input type="number" min="0" id="bulanan-s-${s.nisn}" value="${rec.sakit || 0}" class="w-16 text-center py-1 rounded bg-slate-900 border border-slate-700 text-white font-bold">
+                    <input type="number" min="0" id="bulanan-s-${s.uid}" value="${rec.sakit || 0}" class="w-16 text-center py-1 rounded bg-slate-900 border border-slate-700 text-white font-bold">
                 </td>
                 <td class="p-2 text-center">
-                    <input type="number" min="0" id="bulanan-i-${s.nisn}" value="${rec.izin || 0}" class="w-16 text-center py-1 rounded bg-slate-900 border border-slate-700 text-white font-bold">
+                    <input type="number" min="0" id="bulanan-i-${s.uid}" value="${rec.izin || 0}" class="w-16 text-center py-1 rounded bg-slate-900 border border-slate-700 text-white font-bold">
                 </td>
                 <td class="p-2 text-center">
-                    <input type="number" min="0" id="bulanan-a-${s.nisn}" value="${rec.alpa || 0}" class="w-16 text-center py-1 rounded bg-slate-900 border border-slate-700 text-white font-bold">
+                    <input type="number" min="0" id="bulanan-a-${s.uid}" value="${rec.alpa || 0}" class="w-16 text-center py-1 rounded bg-slate-900 border border-slate-700 text-white font-bold">
                 </td>
             </tr>
         `;
@@ -2771,10 +2853,11 @@ function saveAbsensiBulanan(syncToRapor) {
     if (!db.absensiBulanan[selectedAbsenBulan]) db.absensiBulanan[selectedAbsenBulan] = {};
 
     siswaKelas.forEach(s => {
-        const sakit = parseInt(document.getElementById(`bulanan-s-${s.nisn}`)?.value || '0') || 0;
-        const izin = parseInt(document.getElementById(`bulanan-i-${s.nisn}`)?.value || '0') || 0;
-        const alpa = parseInt(document.getElementById(`bulanan-a-${s.nisn}`)?.value || '0') || 0;
-        db.absensiBulanan[selectedAbsenBulan][s.nisn] = { sakit, izin, alpa };
+        const rKey = getSiswaRelationKey(s);
+        const sakit = parseInt(document.getElementById(`bulanan-s-${s.uid}`)?.value || '0') || 0;
+        const izin = parseInt(document.getElementById(`bulanan-i-${s.uid}`)?.value || '0') || 0;
+        const alpa = parseInt(document.getElementById(`bulanan-a-${s.uid}`)?.value || '0') || 0;
+        db.absensiBulanan[selectedAbsenBulan][rKey] = { sakit, izin, alpa };
     });
 
     if (syncToRapor) {
@@ -2784,9 +2867,10 @@ function saveAbsensiBulanan(syncToRapor) {
             : ['Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
         siswaKelas.forEach(s => {
+            const rKey = getSiswaRelationKey(s);
             let totS = 0, totI = 0, totA = 0;
             bulanSemester.forEach(bln => {
-                const r = db.absensiBulanan?.[bln]?.[s.nisn];
+                const r = db.absensiBulanan?.[bln]?.[rKey];
                 if (r) {
                     totS += parseInt(r.sakit || 0);
                     totI += parseInt(r.izin || 0);
@@ -2794,9 +2878,9 @@ function saveAbsensiBulanan(syncToRapor) {
                 }
             });
 
-            let nilaiObj = db.nilai.find(n => String(n.nisn).trim() === String(s.nisn).trim());
+            let nilaiObj = db.nilai.find(n => isNilaiMatchSiswa(n, s));
             if (!nilaiObj) {
-                nilaiObj = { nisn: String(s.nisn).trim(), mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: 'Naik Kelas' };
+                nilaiObj = { nisn: rKey, siswaUid: s.uid, mapel: {}, ekstra: [], absensi: {}, catatan: '', keputusan: s.kelas === 'IX' ? 'Lulus' : 'Naik Kelas' };
                 db.nilai.push(nilaiObj);
             }
             nilaiObj.absensi = { sakit: String(totS), izin: String(totI), alpa: String(totA) };
@@ -2820,13 +2904,14 @@ function printRekapAbsensiBulanan() {
     const wali = db.wali.find(w => w.kelas === kelasTarget) || { nama: '................', nip: '................' };
 
     const rows = siswaKelas.map((s, idx) => {
-        const rec = db.absensiBulanan?.[selectedAbsenBulan]?.[s.nisn] || { sakit: 0, izin: 0, alpa: 0 };
+        const rKey = getSiswaRelationKey(s);
+        const rec = db.absensiBulanan?.[selectedAbsenBulan]?.[rKey] || { sakit: 0, izin: 0, alpa: 0 };
         const tot = (parseInt(rec.sakit || 0) + parseInt(rec.izin || 0) + parseInt(rec.alpa || 0));
         return `
             <tr>
                 <td style="text-align:center;">${idx + 1}</td>
                 <td>${s.nama}</td>
-                <td style="text-align:center;">${s.nis}</td>
+                <td style="text-align:center;">${formatDisplayId(s.nis)}</td>
                 <td style="text-align:center;">${rec.sakit || 0}</td>
                 <td style="text-align:center;">${rec.izin || 0}</td>
                 <td style="text-align:center;">${rec.alpa || 0}</td>
@@ -3249,7 +3334,7 @@ function downloadFormBiodataCSV() {
         'NAMA_WALI', 'ALAMAT_WALI', 'PEKERJAAN_WALI'
     ];
     const contoh = [
-        kelasDefault, '2026001', '0119990001', 'Contoh Nama Siswa', 'Soe, 10 Mei 2011',
+        kelasDefault, '-', '-', 'Contoh Nama Siswa', 'Soe, 10 Mei 2011',
         'Laki-Laki', 'Kristen Protestan', 'Anak Kandung', '1', 'Jl. Merdeka No. 1',
         '08123456789', 'SD Negeri 1', 'VII', '15 Juli 2024', 'Nama Ayah', 'Nama Ibu',
         'Jl. Merdeka No. 1', 'Petani', 'Ibu Rumah Tangga', '-', '-', '-'
@@ -3287,14 +3372,20 @@ function uploadFormBiodataCSV(e) {
                 ? currentWaliKelas
                 : String(cols[0] || 'VII').trim().toUpperCase();
             const validKelas = KELAS_LIST.includes(kelasCsv) ? kelasCsv : 'VII';
-            const nis = String(cols[1] || ('2026' + (db.siswa.length + 1))).trim();
-            let nisn = String(cols[2] || '').trim();
-            if (!nisn || nisn === '-') nisn = '011' + String(Date.now() + i).slice(-7);
 
-            const existIdx = db.siswa.findIndex(s => String(s.nisn).trim() === nisn);
+            const rawNis = String(cols[1] || '').trim();
+            const rawNisn = String(cols[2] || '').trim();
+            const nis = isBlankId(rawNis) ? '-' : rawNis;
+            const nisn = isBlankId(rawNisn) ? '-' : rawNisn;
+
+            // Cocokkan data lama: jika NISN asli, pakai NISN; jika NISN '-', cocokkan berdasarkan Nama + Kelas
+            const existIdx = !isBlankId(nisn)
+                ? db.siswa.findIndex(s => !isBlankId(s.nisn) && String(s.nisn).trim() === nisn)
+                : db.siswa.findIndex(s => isBlankId(s.nisn) && s.kelas === validKelas && String(s.nama || '').trim().toLowerCase() === nama.toLowerCase());
+
             const uidSiswa = existIdx !== -1 && db.siswa[existIdx].uid
                 ? db.siswa[existIdx].uid
-                : `SIS-${currentNpsn}-${validKelas}-${nisn}-${Date.now() + i}`;
+                : `SIS-${currentNpsn}-${validKelas}-${Date.now()}-${i}-${Math.floor(100 + Math.random() * 899)}`;
 
             const siswaBaru = {
                 uid: uidSiswa,
@@ -3356,8 +3447,10 @@ function downloadFormNilaiCSV() {
 
     const rows = [headers.join(';')];
     listSiswa.forEach(s => {
-        const nObj = (db.nilai || []).find(n => String(n.nisn).trim() === String(s.nisn).trim());
-        const row = [s.nisn, s.nama, s.kelas];
+        const nObj = (db.nilai || []).find(n => isNilaiMatchSiswa(n, s));
+        // Jika NISN masih '-', isi kolom pertama dengan UID unik agar import CSV tidak tertukar antar siswa '-'
+        const idCol = !isBlankId(s.nisn) ? s.nisn : s.uid;
+        const row = [idCol, s.nama, s.kelas];
         ALL_MAPEL_HEADER.forEach(m => {
             const mp = nObj?.mapel?.[m] || {};
             row.push(mp.uh1 ?? '', mp.uh2 ?? '', mp.uh3 ?? '', mp.uts ?? '', mp.uas ?? '');
@@ -3392,16 +3485,31 @@ function uploadFormNilaiCSV(e) {
 
         for (let i = 1; i < lines.length; i++) {
             const cols = parseCSVLine(lines[i], sep);
-            const nisn = String(cols[0] || '').trim();
-            if (!nisn) continue;
+            const idCol = String(cols[0] || '').trim();
+            const namaCsv = String(cols[1] || '').trim();
+            const kelasCsv = String(cols[2] || '').trim().toUpperCase();
 
-            const siswa = db.siswa.find(s => String(s.nisn).trim() === nisn);
+            let siswa = null;
+            if (!isBlankId(idCol)) {
+                siswa = db.siswa.find(s =>
+                    String(s.uid).trim() === idCol ||
+                    (!isBlankId(s.nisn) && String(s.nisn).trim() === idCol)
+                );
+            }
+            if (!siswa && namaCsv) {
+                siswa = db.siswa.find(s =>
+                    String(s.nama || '').trim().toLowerCase() === namaCsv.toLowerCase() &&
+                    (!kelasCsv || s.kelas === kelasCsv)
+                );
+            }
+
             if (!siswa) continue;
             if (currentUserRole === 'wali' && siswa.kelas !== currentWaliKelas) continue;
 
-            db.nilai = db.nilai.filter(n => n && String(n.nisn).trim() !== nisn);
+            db.nilai = db.nilai.filter(n => !isNilaiMatchSiswa(n, siswa));
             const nilaiObj = {
-                nisn: nisn,
+                nisn: getSiswaRelationKey(siswa),
+                siswaUid: siswa.uid,
                 mapel: {},
                 ekstra: [
                     { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
