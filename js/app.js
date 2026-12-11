@@ -2488,25 +2488,25 @@ function printRaporF4() {
 
                 <table class="ttd-grid">
                     <tr>
-                        <td style="width: ${isGenap ? '33%' : '50%'};">
+                        <td style="width: 50%;">
                             Mengetahui,<br>Orang Tua / Wali Peserta Didik
                             <br><br><br><br>
                             ${ttdOrtuWaliHTML}
                         </td>
-                        <td style="width: ${isGenap ? '33%' : '50%'};">
-                            ${!isGenap ? `${db.sekolah.tempatTanggalCetak}<br>` : '<br>'}Wali Kelas ${siswa.kelas}
+                        <td style="width: 50%;">
+                            ${db.sekolah.tempatTanggalCetak}<br>Wali Kelas ${siswa.kelas}
                             <br><br><br><br>
                             <strong><u>${wali.nama}</u></strong><br>
                             NIP. ${wali.nip}
                         </td>
-                        ${isGenap ? `
-                        <td style="width: 33%;">
-                            ${db.sekolah.tempatTanggalCetak}<br>Kepala Sekolah
+                    </tr>
+                    <tr>
+                        <td colspan="2" style="padding-top: 18px; text-align: center;">
+                            Mengetahui,<br>Kepala Sekolah
                             <br><br><br><br>
                             <strong><u>${db.sekolah.kepsekNama}</u></strong><br>
                             NIP. ${db.sekolah.kepsekNip}
                         </td>
-                        ` : ''}
                     </tr>
                 </table>
             </div>
