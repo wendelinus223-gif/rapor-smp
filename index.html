@@ -149,13 +149,12 @@
                 </div>
 
                 <nav class="hidden md:flex items-center gap-1 bg-slate-900/60 p-1.5 rounded-xl border border-slate-800">
-                    <button type="button" onclick="switchTab('dashboard')" id="top-tab-dashboard" class="tab-btn px-3.5 py-2 text-xs font-medium rounded-lg text-white bg-blue-600 shadow-md transition-all">Dashboard</button>
-                    <button type="button" onclick="switchTab('sampul')" id="top-tab-sampul" class="tab-btn px-3.5 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Sampul Rapor</button>
-                    <button type="button" onclick="switchTab('identitas-siswa')" id="top-tab-identitas" class="tab-btn px-3.5 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Data Identitas</button>
-                    <button type="button" onclick="switchTab('capaian')" id="top-tab-capaian" class="tab-btn px-3.5 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Input Nilai & Cetak</button>
-                    <button type="button" onclick="switchTab('administrasi')" id="top-tab-administrasi" class="tab-btn px-3.5 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Administrasi</button>
-                    <button type="button" onclick="switchTab('backup')" id="top-tab-backup" class="tab-btn px-3.5 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Backup</button>
-                    <button type="button" onclick="switchTab('panduan')" id="top-tab-panduan" class="tab-btn px-3.5 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Panduan</button>
+                    <button type="button" onclick="switchTab('dashboard')" id="top-tab-dashboard" class="tab-btn px-4 py-2 text-xs font-medium rounded-lg text-white bg-blue-600 shadow-md transition-all">Dashboard</button>
+                    <button type="button" onclick="switchTab('sampul')" id="top-tab-sampul" class="tab-btn px-4 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Sampul Rapor</button>
+                    <button type="button" onclick="switchTab('identitas-sekolah')" id="top-tab-identitas" class="tab-btn px-4 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Identitas Sekolah</button>
+                    <button type="button" onclick="switchTab('administrasi')" id="top-tab-administrasi" class="tab-btn px-4 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Administrasi Kelas</button>
+                    <button type="button" onclick="switchTab('backup')" id="top-tab-backup" class="tab-btn px-4 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Backup</button>
+                    <button type="button" onclick="switchTab('panduan')" id="top-tab-panduan" class="tab-btn px-4 py-2 text-xs font-medium rounded-lg text-slate-400 hover:text-white transition-all">Panduan</button>
                 </nav>
 
                 <div class="flex items-center gap-3">
@@ -190,16 +189,11 @@
                     </div>
 
                     <div>
-                        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-3 px-2">MENU IDENTITAS</p>
+                        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-3 px-2">IDENTITAS & WALI KELAS</p>
                         <ul class="space-y-1">
                             <li>
                                 <button type="button" onclick="switchTab('identitas-sekolah')" id="side-tab-identitas-sekolah" class="side-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-white transition-all">
                                     <i data-lucide="building-2" class="w-4 h-4"></i> Identitas Sekolah
-                                </button>
-                            </li>
-                            <li>
-                                <button type="button" onclick="switchTab('identitas-siswa')" id="side-tab-identitas-siswa" class="side-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-white transition-all">
-                                    <i data-lucide="users" class="w-4 h-4"></i> Identitas Peserta Didik
                                 </button>
                             </li>
                             <li>
@@ -211,13 +205,8 @@
                     </div>
 
                     <div>
-                        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-3 px-2">AKADEMIK & PENILAIAN</p>
+                        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-3 px-2">ADMINISTRASI & PENILAIAN</p>
                         <ul class="space-y-1">
-                            <li>
-                                <button type="button" onclick="switchTab('capaian')" id="side-tab-capaian" class="side-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-white transition-all">
-                                    <i data-lucide="award" class="w-4 h-4"></i> Input Nilai & Cetak
-                                </button>
-                            </li>
                             <li>
                                 <button type="button" onclick="switchTab('administrasi')" id="side-tab-administrasi" class="side-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-white transition-all">
                                     <i data-lucide="folder-open" class="w-4 h-4"></i> Administrasi Kelas
@@ -377,6 +366,6 @@
     <!-- PRINT CONTAINER -->
     <div id="print-container" class="hidden print-area"></div>
 
-    <script src="js/app.js?v=2"></script>
+    <script src="js/app.js?v=3"></script>
 </body>
 </html>
