@@ -532,7 +532,7 @@ let currentTab = 'dashboard';
 let currentSiswaIndex = 0;
 let currentSiswaUid = null;
 let selectedKelasFilter = 'SEMUA';
-let adminSubTab = 'dokumen';
+let adminSubTab = 'siswa';
 let selectedAdmKelas = 'SEMUA';
 let selectedAbsenBulan = 'Juli';
 
@@ -935,6 +935,15 @@ async function switchTab(tabId) {
     if (currentUserRole === 'wali' && tabId === 'identitas-sekolah') {
         alert("Akses dibatasi. Identitas Sekolah hanya dapat dikelola oleh Admin Sekolah.");
         return;
+    }
+
+    // Redirect otomatis jika memanggil tab lama ke dalam pusat Administrasi Kelas
+    if (tabId === 'identitas-siswa') {
+        tabId = 'administrasi';
+        adminSubTab = 'siswa';
+    } else if (tabId === 'capaian') {
+        tabId = 'administrasi';
+        adminSubTab = 'nilai';
     }
 
     currentTab = tabId;
@@ -2786,49 +2795,74 @@ function printRaporF4() {
     printWin.document.close();
 }
 
-// === FITUR ADMINISTRASI WALI KELAS (DOKUMEN + ABSENSI BULANAN) ===
+// === FITUR ADMINISTRASI KELAS TERPADU (SISWA + NILAI/CETAK + ABSENSI + DOKUMEN) ===
 function initAdministrasiData() {
     if (!db) return;
     if (currentUserRole === 'wali') {
         selectedAdmKelas = currentWaliKelas;
+        selectedKelasFilter = currentWaliKelas;
+    } else {
+        selectedKelasFilter = selectedAdmKelas;
     }
-    switchAdmSubTab(adminSubTab);
+    switchAdmSubTab(adminSubTab || 'siswa');
 }
 
 function switchAdmSubTab(subTab) {
     adminSubTab = subTab;
-    const btnDok = document.getElementById('btn-adm-dokumen');
-    const btnAbs = document.getElementById('btn-adm-absensi');
-    const secDok = document.getElementById('sec-adm-dokumen');
-    const secAbs = document.getElementById('sec-adm-absensi');
+    const tabs = ['siswa', 'nilai', 'absensi', 'dokumen'];
 
-    if (btnDok && btnAbs) {
-        btnDok.className = subTab === 'dokumen'
-            ? 'px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white shadow'
-            : 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-400 hover:text-white';
-        btnAbs.className = subTab === 'absensi'
-            ? 'px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white shadow'
-            : 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-400 hover:text-white';
+    tabs.forEach(t => {
+        const btn = document.getElementById(`btn-adm-${t}`);
+        const sec = document.getElementById(`sec-adm-${t}`);
+
+        if (btn) {
+            btn.className = (t === subTab)
+                ? 'adm-sub-btn flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-md transition-all'
+                : 'adm-sub-btn flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-slate-900/70 text-slate-400 hover:text-white hover:bg-slate-800 transition-all';
+        }
+        if (sec) {
+            sec.classList.toggle('hidden', t !== subTab);
+        }
+    });
+
+    const filterEl = document.getElementById('filter-adm-kelas');
+    if (filterEl) {
+        filterEl.value = selectedAdmKelas;
+        if (currentUserRole === 'wali') filterEl.disabled = true;
     }
-    if (secDok) secDok.classList.toggle('hidden', subTab !== 'dokumen');
-    if (secAbs) secAbs.classList.toggle('hidden', subTab !== 'absensi');
 
-    if (subTab === 'dokumen') {
-        renderAdministrasiDokumen();
-    } else {
+    if (subTab === 'siswa') {
+        initSiswaTable();
+    } else if (subTab === 'nilai') {
+        initCapaianData();
+    } else if (subTab === 'absensi') {
         renderAdministrasiAbsensi();
+    } else if (subTab === 'dokumen') {
+        renderAdministrasiDokumen();
     }
+
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function setAdmKelasFilter(val) {
     if (currentUserRole === 'wali') {
         selectedAdmKelas = currentWaliKelas;
+        selectedKelasFilter = currentWaliKelas;
     } else {
         selectedAdmKelas = val;
+        selectedKelasFilter = val;
     }
-    renderAdministrasiDokumen();
-    renderAdministrasiAbsensi();
+
+    const filtered = getActiveFilteredSiswa();
+    if (filtered.length > 0) {
+        currentSiswaUid = filtered[0].uid;
+        currentSiswaIndex = db.siswa.findIndex(s => s.uid === filtered[0].uid);
+    } else {
+        currentSiswaUid = null;
+        currentSiswaIndex = 0;
+    }
+
+    switchAdmSubTab(adminSubTab);
 }
 
 function handleUploadAdministrasi(e) {
