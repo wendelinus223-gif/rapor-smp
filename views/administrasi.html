@@ -1,52 +1,217 @@
 <div class="glass-card p-6 rounded-2xl space-y-6">
-    <!-- HEADER & SUB-TAB NAVIGASI -->
-    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-4">
+    <!-- HEADER UTAMA & FILTER KELAS TERPUSAT -->
+    <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-slate-800 pb-4">
         <div>
             <h2 class="text-lg font-bold text-white flex items-center gap-2">
-                <i data-lucide="folder-open" class="w-5 h-5 text-blue-400"></i> Administrasi Wali Kelas &amp; Daftar Hadir
+                <i data-lucide="briefcase" class="w-5 h-5 text-blue-400"></i> Administrasi Kelas Terpadu
             </h2>
-            <p class="text-xs text-slate-400 mt-0.5">Kelola arsip dokumen administrasi kelas serta rekapitulasi absensi bulanan peserta didik.</p>
+            <p class="text-xs text-slate-400 mt-0.5">Pusat pengelolaan biodata siswa, nilai &amp; cetak rapor, daftar hadir bulanan, serta arsip dokumen kelas.</p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-            <button type="button" id="btn-adm-dokumen" onclick="switchAdmSubTab('dokumen')" class="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white shadow">
-                <span class="flex items-center gap-1.5">
-                    <i data-lucide="file-text" class="w-3.5 h-3.5"></i> Arsip Dokumen Administrasi
-                </span>
-            </button>
-            <button type="button" id="btn-adm-absensi" onclick="switchAdmSubTab('absensi')" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-400 hover:text-white">
-                <span class="flex items-center gap-1.5">
-                    <i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> Absensi Bulanan Siswa
-                </span>
-            </button>
+        <!-- Filter Kelas Global (Terkunci otomatis jika login sebagai Wali Kelas) -->
+        <div class="flex items-center gap-2.5 bg-slate-900/90 px-3.5 py-2 rounded-xl border border-slate-700">
+            <i data-lucide="layers" class="w-4 h-4 text-indigo-400"></i>
+            <span class="text-xs text-slate-400 font-medium">Kelas Aktif:</span>
+            <select id="filter-adm-kelas" onchange="setAdmKelasFilter(this.value)" class="bg-transparent text-xs font-extrabold text-white focus:outline-none">
+                <option value="SEMUA">Semua Kelas (VII - IX)</option>
+                <option value="VII">Kelas VII</option>
+                <option value="VIII">Kelas VIII</option>
+                <option value="IX">Kelas IX</option>
+            </select>
         </div>
     </div>
 
-    <!-- FILTER KELAS GLOBAL ADMINISTRASI -->
-    <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-900/70 p-3.5 rounded-xl border border-slate-800">
-        <div class="flex items-center gap-2 text-xs text-slate-300">
-            <i data-lucide="filter" class="w-4 h-4 text-indigo-400"></i>
-            <span class="font-semibold">Filter Tingkat Kelas:</span>
-        </div>
-        <select id="filter-adm-kelas" onchange="setAdmKelasFilter(this.value)" class="px-3.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-blue-500">
-            <option value="SEMUA">Semua Kelas (VII - IX)</option>
-            <option value="VII">Kelas VII</option>
-            <option value="VIII">Kelas VIII</option>
-            <option value="IX">Kelas IX</option>
-        </select>
+    <!-- NAVIGASI 4 SUB-TAB TERSTRUKTUR -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 bg-slate-950/70 p-2 rounded-2xl border border-slate-800">
+        <button type="button" id="btn-adm-siswa" onclick="switchAdmSubTab('siswa')" class="adm-sub-btn flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-md transition-all">
+            <i data-lucide="users" class="w-4 h-4"></i>
+            <span>1. Identitas Siswa</span>
+        </button>
+
+        <button type="button" id="btn-adm-nilai" onclick="switchAdmSubTab('nilai')" class="adm-sub-btn flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-slate-900/70 text-slate-400 hover:text-white hover:bg-slate-800 transition-all">
+            <i data-lucide="award" class="w-4 h-4"></i>
+            <span>2. Nilai &amp; Cetak Rapor</span>
+        </button>
+
+        <button type="button" id="btn-adm-absensi" onclick="switchAdmSubTab('absensi')" class="adm-sub-btn flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-slate-900/70 text-slate-400 hover:text-white hover:bg-slate-800 transition-all">
+            <i data-lucide="calendar-check" class="w-4 h-4"></i>
+            <span>3. Absensi Bulanan</span>
+        </button>
+
+        <button type="button" id="btn-adm-dokumen" onclick="switchAdmSubTab('dokumen')" class="adm-sub-btn flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-slate-900/70 text-slate-400 hover:text-white hover:bg-slate-800 transition-all">
+            <i data-lucide="folder-open" class="w-4 h-4"></i>
+            <span>4. Arsip Dokumen</span>
+        </button>
     </div>
 
     <!-- ===================================================================== -->
-    <!-- BAGIAN 1: ARSIP DOKUMEN ADMINISTRASI WALI KELAS                       -->
+    <!-- TAB 1: IDENTITAS PESERTA DIDIK                                        -->
     <!-- ===================================================================== -->
-    <div id="sec-adm-dokumen" class="space-y-6">
-        <!-- Form Unggah Dokumen -->
+    <div id="sec-adm-siswa" class="space-y-5">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 bg-slate-900/60 p-4 rounded-2xl border border-slate-800">
+            <div>
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                    <i data-lucide="user-check" class="w-4 h-4 text-indigo-400"></i> Buku Induk &amp; Identitas Peserta Didik
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">Kelola biodata lengkap siswa, peringkat kelas otomatis, serta cetak lembar identitas F4.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="backupIdentitasSiswaExcel('FILTER_AKTIF')" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/30 text-xs font-bold rounded-xl flex items-center gap-1.5">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Export Excel
+                </button>
+                <button type="button" onclick="openSiswaModal(-1)" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-md">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i> Tambah Siswa Baru
+                </button>
+            </div>
+        </div>
+
+        <!-- Bar Impor/Ekspor CSV Biodata -->
+        <div class="p-4 bg-slate-900/90 rounded-2xl border border-indigo-500/30 flex flex-col md:flex-row justify-between items-center gap-4">
+            <div>
+                <p class="text-xs font-bold text-indigo-400 flex items-center gap-2">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Input Biodata Kolektif (Template Excel / CSV)
+                </p>
+                <p class="text-[11px] text-slate-400 mt-0.5">Unduh format biodata CSV, isi di Excel, lalu unggah kembali untuk memasukkan banyak siswa sekaligus.</p>
+            </div>
+            <div class="flex items-center gap-2.5">
+                <button type="button" onclick="downloadFormBiodataCSV()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow">
+                    <i data-lucide="download" class="w-4 h-4"></i> Unduh Form Biodata
+                </button>
+                <label class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow">
+                    <i data-lucide="upload" class="w-4 h-4"></i> Upload Form Biodata
+                    <input type="file" id="upload-biodata-csv" accept=".csv" class="hidden" onchange="uploadFormBiodataCSV(event)">
+                </label>
+            </div>
+        </div>
+
+        <!-- Tabel Data Siswa -->
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+            <table class="w-full text-left text-sm text-slate-300">
+                <thead class="bg-slate-900/90 text-xs text-slate-400 uppercase">
+                    <tr>
+                        <th class="p-3 w-12">No</th>
+                        <th class="p-3">Nama Lengkap</th>
+                        <th class="p-3">NIS / NISN</th>
+                        <th class="p-3">Kelas</th>
+                        <th class="p-3 text-center">Peringkat Kelas</th>
+                        <th class="p-3">L/P</th>
+                        <th class="p-3 text-center">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody id="table-body-siswa" class="divide-y divide-slate-800">
+                    <!-- Diisi dinamis oleh initSiswaTable() -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 2: INPUT NILAI & CETAK RAPOR (F4)                                 -->
+    <!-- ===================================================================== -->
+    <div id="sec-adm-nilai" class="hidden space-y-5">
+        <!-- Toolbar Pilih Siswa & Impor/Ekspor Nilai Kolektif -->
+        <div class="p-4 bg-slate-900/90 rounded-2xl border border-blue-500/30 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+            <div class="flex flex-wrap items-center gap-3 w-full xl:w-auto">
+                <label class="text-xs font-bold text-blue-400 flex items-center gap-1.5 whitespace-nowrap">
+                    <i data-lucide="user" class="w-4 h-4"></i> Pilih Peserta Didik:
+                </label>
+                <select id="siswa-select" onchange="changeSiswaIndex(this.value)" class="flex-1 min-w-[240px] px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-blue-500">
+                    <!-- Diisi dinamis oleh initCapaianData() -->
+                </select>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+                <button type="button" onclick="downloadFormNilaiCSV()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow">
+                    <i data-lucide="download" class="w-4 h-4"></i> Unduh Form Nilai (CSV)
+                </button>
+                <label class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow">
+                    <i data-lucide="upload" class="w-4 h-4"></i> Upload Nilai (CSV)
+                    <input type="file" id="upload-nilai-csv" accept=".csv" class="hidden" onchange="uploadFormNilaiCSV(event)">
+                </label>
+                <button type="button" onclick="resetRaporNilai()" class="px-3.5 py-2 bg-slate-800 hover:bg-rose-600/80 text-slate-300 hover:text-white border border-slate-700 text-xs font-bold rounded-xl flex items-center gap-1.5">
+                    <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Reset Nilai
+                </button>
+            </div>
+        </div>
+
+        <!-- Area Editor Lembar Rapor & Tombol Cetak F4 -->
+        <div id="rapor-sheet-editor" class="space-y-4">
+            <!-- Diisi dinamis oleh loadRaporEditor() -->
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 3: REKAPITULASI ABSENSI BULANAN PESERTA DIDIK                     -->
+    <!-- ===================================================================== -->
+    <div id="sec-adm-absensi" class="hidden space-y-5">
+        <div class="p-4 bg-slate-900/80 rounded-2xl border border-emerald-500/30 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+            <div class="flex flex-wrap items-center gap-3">
+                <label class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                    <i data-lucide="calendar" class="w-4 h-4"></i> Bulan Rekap:
+                </label>
+                <select id="adm-absen-bulan" onchange="changeAbsenBulan(this.value)" class="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-emerald-500">
+                    <optgroup label="Semester 1 (Ganjil)">
+                        <option value="Juli">Juli</option>
+                        <option value="Agustus">Agustus</option>
+                        <option value="September">September</option>
+                        <option value="Oktober">Oktober</option>
+                        <option value="November">November</option>
+                        <option value="Desember">Desember</option>
+                    </optgroup>
+                    <optgroup label="Semester 2 (Genap)">
+                        <option value="Januari">Januari</option>
+                        <option value="Februari">Februari</option>
+                        <option value="Maret">Maret</option>
+                        <option value="April">April</option>
+                        <option value="Mei">Mei</option>
+                        <option value="Juni">Juni</option>
+                    </optgroup>
+                </select>
+                <span class="text-[11px] text-slate-400">*Jika Admin memilih "Semua Kelas", tampilan default menampilkan Kelas VII.</span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="saveAbsensiBulanan(false)" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5">
+                    <i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Bulan Ini
+                </button>
+                <button type="button" onclick="saveAbsensiBulanan(true)" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-md">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Simpan &amp; Sinkron ke Rapor (1 Semester)
+                </button>
+                <button type="button" onclick="printRekapAbsensiBulanan()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5">
+                    <i data-lucide="printer" class="w-3.5 h-3.5"></i> Cetak Daftar Hadir (F4)
+                </button>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+            <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-900 text-slate-400 uppercase">
+                    <tr>
+                        <th class="p-3 w-12">No</th>
+                        <th class="p-3">Nama Peserta Didik</th>
+                        <th class="p-3 w-44">NIS / NISN</th>
+                        <th class="p-3 w-28 text-center text-amber-300">Sakit (S)</th>
+                        <th class="p-3 w-28 text-center text-blue-300">Izin (I)</th>
+                        <th class="p-3 w-28 text-center text-rose-300">Tanpa Ket. (A)</th>
+                    </tr>
+                </thead>
+                <tbody id="table-body-adm-absensi" class="divide-y divide-slate-800">
+                    <!-- Diisi dinamis oleh renderAdministrasiAbsensi() -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 4: ARSIP DOKUMEN ADMINISTRASI WALI KELAS                          -->
+    <!-- ===================================================================== -->
+    <div id="sec-adm-dokumen" class="hidden space-y-5">
         <form id="form-upload-adm" onsubmit="handleUploadAdministrasi(event)" class="p-5 bg-slate-900/80 rounded-2xl border border-blue-500/30 space-y-4">
             <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <h3 class="text-sm font-bold text-blue-400 flex items-center gap-2">
                     <i data-lucide="upload-cloud" class="w-4 h-4"></i> Unggah Dokumen Administrasi Baru
                 </h3>
-                <span class="text-[11px] text-slate-400">Format: PDF / Word / Excel (Maks. 2,5 MB)</span>
+                <span class="text-[11px] text-slate-400">Format: PDF / Word / Excel / Gambar (Maks. 2,5 MB)</span>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
@@ -96,7 +261,6 @@
             </div>
         </form>
 
-        <!-- Tabel Daftar Dokumen -->
         <div class="overflow-x-auto rounded-xl border border-slate-800">
             <table class="w-full text-left text-xs text-slate-300">
                 <thead class="bg-slate-900 text-slate-400 uppercase">
@@ -111,68 +275,6 @@
                 </thead>
                 <tbody id="table-body-adm" class="divide-y divide-slate-800">
                     <!-- Diisi dinamis oleh renderAdministrasiDokumen() -->
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <!-- ===================================================================== -->
-    <!-- BAGIAN 2: REKAPITULASI ABSENSI BULANAN PESERTA DIDIK                  -->
-    <!-- ===================================================================== -->
-    <div id="sec-adm-absensi" class="hidden space-y-5">
-        <div class="p-4 bg-slate-900/80 rounded-2xl border border-emerald-500/30 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-            <div class="flex flex-wrap items-center gap-3">
-                <label class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
-                    <i data-lucide="calendar" class="w-4 h-4"></i> Pilih Bulan:
-                </label>
-                <select id="adm-absen-bulan" onchange="changeAbsenBulan(this.value)" class="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-emerald-500">
-                    <optgroup label="Semester 1 (Ganjil)">
-                        <option value="Juli">Juli</option>
-                        <option value="Agustus">Agustus</option>
-                        <option value="September">September</option>
-                        <option value="Oktober">Oktober</option>
-                        <option value="November">November</option>
-                        <option value="Desember">Desember</option>
-                    </optgroup>
-                    <optgroup label="Semester 2 (Genap)">
-                        <option value="Januari">Januari</option>
-                        <option value="Februari">Februari</option>
-                        <option value="Maret">Maret</option>
-                        <option value="April">April</option>
-                        <option value="Mei">Mei</option>
-                        <option value="Juni">Juni</option>
-                    </optgroup>
-                </select>
-                <span class="text-[11px] text-slate-400">*Jika Admin memilih "Semua Kelas", tampilan default absensi menampilkan Kelas VII.</span>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-                <button type="button" onclick="saveAbsensiBulanan(false)" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5">
-                    <i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Bulan Ini
-                </button>
-                <button type="button" onclick="saveAbsensiBulanan(true)" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-md">
-                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Simpan &amp; Sinkron ke Rapor (1 Semester)
-                </button>
-                <button type="button" onclick="printRekapAbsensiBulanan()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5">
-                    <i data-lucide="printer" class="w-3.5 h-3.5"></i> Cetak Rekap (F4)
-                </button>
-            </div>
-        </div>
-
-        <div class="overflow-x-auto rounded-xl border border-slate-800">
-            <table class="w-full text-left text-xs text-slate-300">
-                <thead class="bg-slate-900 text-slate-400 uppercase">
-                    <tr>
-                        <th class="p-3 w-12">No</th>
-                        <th class="p-3">Nama Peserta Didik</th>
-                        <th class="p-3 w-44">NIS / NISN</th>
-                        <th class="p-3 w-28 text-center text-amber-300">Sakit (S)</th>
-                        <th class="p-3 w-28 text-center text-blue-300">Izin (I)</th>
-                        <th class="p-3 w-28 text-center text-rose-300">Tanpa Ket. (A)</th>
-                    </tr>
-                </thead>
-                <tbody id="table-body-adm-absensi" class="divide-y divide-slate-800">
-                    <!-- Diisi dinamis oleh renderAdministrasiAbsensi() -->
                 </tbody>
             </table>
         </div>
