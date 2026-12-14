@@ -1980,7 +1980,7 @@ function getOverallAverageDetails(avgVal) {
     }
 }
 
-// Menghitung ringkasan nilai keseluruhan dari objek mapel (untuk cetak & impor CSV)
+// Menghitung ringkasan nilai keseluruhan dari objek mapel (untuk cetak & impor Excel/CSV)
 function computeMapelSummaryFromObj(mapelObj) {
     const allMapel = [...MAPEL_KOLOM_A, ...MAPEL_KOLOM_B];
     let total = 0;
@@ -3526,7 +3526,7 @@ function returnToSuperAdmin() {
     renderSuperAdminPanel();
 }
 
-// === FITUR IMPORT & EXPORT FORM CSV (BIODATA & NILAI KOLEKTIF SMP) ===
+// === FITUR IMPORT & EXPORT FORM EXCEL .XLS RAPI (BIODATA & NILAI KOLEKTIF SMP) ===
 function parseCSVLine(line, sep) {
     const res = [];
     let cur = '';
@@ -3546,50 +3546,199 @@ function parseCSVLine(line, sep) {
     return res;
 }
 
+// Helper membaca baris tabel baik dari file Excel HTML (.xls) maupun CSV lama
+function extractRowsFromUploadedFile(rawText) {
+    const cleanText = rawText.replace(/^\uFEFF/, '').trim();
+    if (cleanText.toLowerCase().includes('<table')) {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(cleanText, 'text/html');
+        const tables = doc.querySelectorAll('table');
+        const targetTable = tables.length > 1 ? tables[tables.length - 1] : tables[0];
+        if (!targetTable) return [];
+
+        const rows = [];
+        targetTable.querySelectorAll('tr').forEach(tr => {
+            // Lewati baris header (<th>)
+            if (tr.querySelector('th')) return;
+            const cells = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').trim());
+            if (cells.length > 0 && cells.some(c => c !== '')) {
+                rows.push(cells);
+            }
+        });
+        return rows;
+    }
+
+    // Fallback jika yang diunggah adalah file CSV lama
+    const lines = cleanText.split(/\r?\n/).filter(l => l.trim() !== '');
+    if (lines.length < 2) return [];
+    const sep = lines[0].includes(';') ? ';' : ',';
+    const rows = [];
+    for (let i = 1; i < lines.length; i++) {
+        rows.push(parseCSVLine(lines[i], sep));
+    }
+    return rows;
+}
+
+// 1. UNDUH TEMPLATE BIODATA SISWA (EXCEL .XLS RAPI)
 function downloadFormBiodataCSV() {
     if (!db) return;
-    const kelasDefault = currentUserRole === 'wali' ? currentWaliKelas : (selectedKelasFilter !== 'SEMUA' ? selectedKelasFilter : 'IX');
-    const headers = [
-        'KELAS', 'NIS', 'NISN', 'NAMA_LENGKAP', 'TTL', 'JK', 'AGAMA',
-        'STATUS_KELUARGA', 'ANAK_KE', 'ALAMAT', 'TELP', 'SEKOLAH_ASAL',
-        'DITERIMA_KELAS', 'DITERIMA_TANGGAL', 'AYAH', 'IBU',
-        'ALAMAT_ORTU', 'PEKERJAAN_AYAH', 'PEKERJAAN_IBU',
-        'NAMA_WALI', 'ALAMAT_WALI', 'PEKERJAAN_WALI'
-    ];
-    const contoh = [
-        kelasDefault, '-', '-', 'Contoh Nama Siswa', 'Soe, 10 Mei 2011',
-        'Laki-Laki', 'Kristen Protestan', 'Anak Kandung', '1', 'Jl. Merdeka No. 1',
-        '08123456789', 'SD Negeri 1', 'VII', '15 Juli 2024', 'Nama Ayah', 'Nama Ibu',
-        'Jl. Merdeka No. 1', 'Petani', 'Ibu Rumah Tangga', '-', '-', '-'
-    ];
-    const csvContent = '\uFEFF' + headers.join(';') + '\n' + contoh.join(';') + '\n';
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const kelasDefault = currentUserRole === 'wali'
+        ? currentWaliKelas
+        : (selectedKelasFilter !== 'SEMUA' ? selectedKelasFilter : 'VII');
+    const namaSekolah = (db.sekolah?.namaSekolah || 'SMP').replace(/</g, '&lt;');
+
+    const excelHtml = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office"
+              xmlns:x="urn:schemas-microsoft-com:office:excel"
+              xmlns="http://www.w3.org/TR/REC-html40">
+        <head>
+            <meta charset="UTF-8">
+            <!--[if gte mso 9]>
+            <xml>
+                <x:ExcelWorkbook>
+                    <x:ExcelWorksheets>
+                        <x:ExcelWorksheet>
+                            <x:Name>Template Biodata Siswa</x:Name>
+                            <x:WorksheetOptions>
+                                <x:DisplayGridlines/>
+                                <x:FreezePanes/>
+                                <x:FrozenNoSplit/>
+                                <x:SplitHorizontal>6</x:SplitHorizontal>
+                                <x:TopRowBottomPane>6</x:TopRowBottomPane>
+                            </x:WorksheetOptions>
+                        </x:ExcelWorksheet>
+                    </x:ExcelWorksheets>
+                </x:ExcelWorkbook>
+            </xml>
+            <![endif]-->
+            <style>
+                body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; }
+                .title { font-size: 13pt; font-weight: bold; text-align: center; text-transform: uppercase; }
+                .subtitle { font-size: 10pt; color: #334155; text-align: center; }
+                table.data { border-collapse: collapse; width: 100%; }
+                table.data th {
+                    background-color: #1e3a8a;
+                    color: #ffffff;
+                    font-weight: bold;
+                    text-align: center;
+                    vertical-align: middle;
+                    border: 1px solid #0f172a;
+                    padding: 7px 6px;
+                    font-size: 10pt;
+                }
+                table.data td {
+                    border: 1px solid #94a3b8;
+                    padding: 6px 8px;
+                    font-size: 10.5pt;
+                    vertical-align: middle;
+                }
+                .text-fmt { mso-number-format: "\\@"; }
+            </style>
+        </head>
+        <body>
+            <table>
+                <tr><td colspan="22" class="title">TEMPLATE IMPORT BIODATA PESERTA DIDIK - ${namaSekolah}</td></tr>
+                <tr><td colspan="22" class="subtitle">Petunjuk: Isi data mulai baris ke-7. Jika belum memiliki NIS/NISN, isi dengan tanda (-). Jangan mengubah susunan kolom!</td></tr>
+                <tr><td colspan="22"></td></tr>
+            </table>
+            <table class="data">
+                <colgroup>
+                    <col style="width: 60px;"><col style="width: 100px;"><col style="width: 120px;"><col style="width: 220px;">
+                    <col style="width: 175px;"><col style="width: 110px;"><col style="width: 130px;"><col style="width: 130px;">
+                    <col style="width: 75px;"><col style="width: 200px;"><col style="width: 125px;"><col style="width: 150px;">
+                    <col style="width: 95px;"><col style="width: 130px;"><col style="width: 170px;"><col style="width: 170px;">
+                    <col style="width: 200px;"><col style="width: 140px;"><col style="width: 140px;"><col style="width: 160px;">
+                    <col style="width: 190px;"><col style="width: 140px;">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th rowspan="2">Kelas<br>(VII/VIII/IX)</th>
+                        <th rowspan="2">NIS</th>
+                        <th rowspan="2">NISN</th>
+                        <th rowspan="2">Nama Lengkap Peserta Didik</th>
+                        <th rowspan="2">Tempat, Tanggal Lahir</th>
+                        <th rowspan="2">Jenis Kelamin</th>
+                        <th rowspan="2">Agama</th>
+                        <th rowspan="2">Status Keluarga</th>
+                        <th rowspan="2">Anak Ke-</th>
+                        <th rowspan="2">Alamat Peserta Didik</th>
+                        <th rowspan="2">No. Telepon</th>
+                        <th rowspan="2">Sekolah Asal (SD/MI)</th>
+                        <th colspan="2">Diterima di Sekolah Ini</th>
+                        <th colspan="2">Nama Orang Tua</th>
+                        <th rowspan="2">Alamat Orang Tua</th>
+                        <th colspan="2">Pekerjaan Orang Tua</th>
+                        <th colspan="3">Data Wali Peserta Didik</th>
+                    </tr>
+                    <tr>
+                        <th>Di Kelas</th>
+                        <th>Tanggal</th>
+                        <th>Ayah</th>
+                        <th>Ibu</th>
+                        <th>Ayah</th>
+                        <th>Ibu</th>
+                        <th>Nama Wali</th>
+                        <th>Alamat Wali</th>
+                        <th>Pekerjaan Wali</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr style="background-color: #fef9c3;">
+                        <td style="text-align:center;">${kelasDefault}</td>
+                        <td class="text-fmt" style="text-align:center;">-</td>
+                        <td class="text-fmt" style="text-align:center;">-</td>
+                        <td>Contoh Nama Siswa</td>
+                        <td>Soe, 10 Mei 2012</td>
+                        <td style="text-align:center;">Laki-Laki</td>
+                        <td style="text-align:center;">Kristen Protestan</td>
+                        <td style="text-align:center;">Anak Kandung</td>
+                        <td style="text-align:center;">1</td>
+                        <td>Jl. Merdeka No. 1</td>
+                        <td class="text-fmt" style="text-align:center;">08123456789</td>
+                        <td>SD Negeri 1</td>
+                        <td style="text-align:center;">VII</td>
+                        <td>15 Juli 2026</td>
+                        <td>Nama Ayah</td>
+                        <td>Nama Ibu</td>
+                        <td>Jl. Merdeka No. 1</td>
+                        <td>Petani</td>
+                        <td>Ibu Rumah Tangga</td>
+                        <td>-</td>
+                        <td>-</td>
+                        <td>-</td>
+                    </tr>
+                </tbody>
+            </table>
+        </body>
+        </html>
+    `;
+
+    const blob = new Blob(['\uFEFF' + excelHtml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `TEMPLATE_BIODATA_SMP_${kelasDefault}.csv`;
+    link.download = `TEMPLATE_BIODATA_SMP_KELAS_${kelasDefault}.xls`;
     link.click();
 }
 function downloadFormBiodata() { downloadFormBiodataCSV(); }
 function unduhFormBiodata() { downloadFormBiodataCSV(); }
 
+// 2. UNGGAH / IMPOR BIODATA SISWA (MENDUKUNG EXCEL .XLS & CSV)
 function uploadFormBiodataCSV(e) {
     const file = e.target.files[0];
     if (!file || !db) return;
     const reader = new FileReader();
     reader.onload = function(evt) {
-        const text = evt.target.result.replace(/^\uFEFF/, '');
-        const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
-        if (lines.length < 2) {
-            alert('File CSV kosong atau tidak memiliki baris data!');
+        const dataRows = extractRowsFromUploadedFile(evt.target.result);
+        if (dataRows.length === 0) {
+            alert('File kosong atau tidak memiliki baris data siswa!');
+            e.target.value = '';
             return;
         }
-        const sep = lines[0].includes(';') ? ';' : ',';
-        let masuk = 0;
 
-        for (let i = 1; i < lines.length; i++) {
-            const cols = parseCSVLine(lines[i], sep);
+        let masuk = 0;
+        dataRows.forEach((cols, i) => {
             const nama = (cols[3] || '').trim();
-            if (!nama || nama.toLowerCase() === 'contoh nama siswa') continue;
+            if (!nama || nama.toLowerCase() === 'contoh nama siswa') return;
 
             const kelasCsv = currentUserRole === 'wali'
                 ? currentWaliKelas
@@ -3601,7 +3750,6 @@ function uploadFormBiodataCSV(e) {
             const nis = isBlankId(rawNis) ? '-' : rawNis;
             const nisn = isBlankId(rawNisn) ? '-' : rawNisn;
 
-            // Cocokkan data lama: jika NISN asli, pakai NISN; jika NISN '-', cocokkan berdasarkan Nama + Kelas
             const existIdx = !isBlankId(nisn)
                 ? db.siswa.findIndex(s => !isBlankId(s.nisn) && String(s.nisn).trim() === nisn)
                 : db.siswa.findIndex(s => isBlankId(s.nisn) && s.kelas === validKelas && String(s.nama || '').trim().toLowerCase() === nama.toLowerCase());
@@ -3644,17 +3792,18 @@ function uploadFormBiodataCSV(e) {
                 db.siswa.push(siswaBaru);
             }
             masuk++;
-        }
+        });
 
         saveDB(() => {
             e.target.value = '';
             renderView();
-            alert(`Berhasil mengimpor ${masuk} data siswa dari file CSV!`);
+            alert(`Berhasil mengimpor ${masuk} data biodata siswa dari file Excel!`);
         });
     };
     reader.readAsText(file);
 }
 
+// 3. UNDUH FORM INPUT NILAI KOLEKTIF (EXCEL .XLS BERTINGKAT & RAPI)
 function downloadFormNilaiCSV() {
     if (!db) return;
     const listSiswa = getActiveFilteredSiswa();
@@ -3663,51 +3812,161 @@ function downloadFormNilaiCSV() {
         return;
     }
 
-    const headers = ['NISN', 'NAMA_SISWA', 'KELAS'];
-    ALL_MAPEL_HEADER.forEach(m => {
-        headers.push(`${m} [UH1]`, `${m} [UH2]`, `${m} [UH3]`, `${m} [UTS]`, `${m} [UAS]`);
-    });
+    const esc = (val) => String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
 
-    const rows = [headers.join(';')];
-    listSiswa.forEach(s => {
+    const totalCols = 3 + (ALL_MAPEL_HEADER.length * 5);
+
+    const headerRow1 = ALL_MAPEL_HEADER.map((m, i) => {
+        const bg = i % 2 === 0 ? '#1e3a8a' : '#0f766e';
+        return `<th colspan="5" style="background-color: ${bg};">${esc(m)}</th>`;
+    }).join('');
+
+    const headerRow2 = ALL_MAPEL_HEADER.map((_, i) => {
+        const bg = i % 2 === 0 ? '#1d4ed8' : '#115e59';
+        return `
+            <th style="background-color: ${bg}; width: 46px;">UH1</th>
+            <th style="background-color: ${bg}; width: 46px;">UH2</th>
+            <th style="background-color: ${bg}; width: 46px;">UH3</th>
+            <th style="background-color: ${bg}; width: 48px;">UTS</th>
+            <th style="background-color: ${bg}; width: 48px;">UAS</th>
+        `;
+    }).join('');
+
+    const bodyRows = listSiswa.map((s, idx) => {
         const nObj = (db.nilai || []).find(n => isNilaiMatchSiswa(n, s));
-        // Jika NISN masih '-', isi kolom pertama dengan UID unik agar import CSV tidak tertukar antar siswa '-'
         const idCol = !isBlankId(s.nisn) ? s.nisn : s.uid;
-        const row = [idCol, s.nama, s.kelas];
-        ALL_MAPEL_HEADER.forEach(m => {
+        const bgRow = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+
+        const mapelCells = ALL_MAPEL_HEADER.map(m => {
             const mp = nObj?.mapel?.[m] || {};
-            row.push(mp.uh1 ?? '', mp.uh2 ?? '', mp.uh3 ?? '', mp.uts ?? '', mp.uas ?? '');
-        });
-        rows.push(row.join(';'));
-    });
+            return `
+                <td style="text-align:center;">${esc(mp.uh1)}</td>
+                <td style="text-align:center;">${esc(mp.uh2)}</td>
+                <td style="text-align:center;">${esc(mp.uh3)}</td>
+                <td style="text-align:center;">${esc(mp.uts)}</td>
+                <td style="text-align:center;">${esc(mp.uas)}</td>
+            `;
+        }).join('');
+
+        return `
+            <tr style="background-color: ${bgRow};">
+                <td class="text-fmt" style="text-align:center; color:#475569; font-size:9pt;">${esc(idCol)}</td>
+                <td style="font-weight:bold;">${esc(s.nama)}</td>
+                <td style="text-align:center; font-weight:bold;">${esc(s.kelas)}</td>
+                ${mapelCells}
+            </tr>
+        `;
+    }).join('');
 
     const labelKelas = currentUserRole === 'wali' ? currentWaliKelas : selectedKelasFilter;
-    const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const namaSekolah = esc(db.sekolah?.namaSekolah || 'SMP');
+
+    const excelHtml = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office"
+              xmlns:x="urn:schemas-microsoft-com:office:excel"
+              xmlns="http://www.w3.org/TR/REC-html40">
+        <head>
+            <meta charset="UTF-8">
+            <!--[if gte mso 9]>
+            <xml>
+                <x:ExcelWorkbook>
+                    <x:ExcelWorksheets>
+                        <x:ExcelWorksheet>
+                            <x:Name>Form Nilai Kelas ${labelKelas}</x:Name>
+                            <x:WorksheetOptions>
+                                <x:DisplayGridlines/>
+                                <x:FreezePanes/>
+                                <x:FrozenNoSplit/>
+                                <x:SplitHorizontal>6</x:SplitHorizontal>
+                                <x:TopRowBottomPane>6</x:TopRowBottomPane>
+                                <x:SplitVertical>3</x:SplitVertical>
+                                <x:LeftColumnRightPane>3</x:LeftColumnRightPane>
+                            </x:WorksheetOptions>
+                        </x:ExcelWorksheet>
+                    </x:ExcelWorksheets>
+                </x:ExcelWorkbook>
+            </xml>
+            <![endif]-->
+            <style>
+                body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; }
+                .title { font-size: 13pt; font-weight: bold; text-align: left; text-transform: uppercase; }
+                .subtitle { font-size: 10pt; color: #334155; text-align: left; }
+                table.data { border-collapse: collapse; }
+                table.data th {
+                    background-color: #0f172a;
+                    color: #ffffff;
+                    font-weight: bold;
+                    text-align: center;
+                    vertical-align: middle;
+                    border: 1px solid #0f172a;
+                    padding: 6px 4px;
+                    font-size: 9.5pt;
+                }
+                table.data td {
+                    border: 1px solid #94a3b8;
+                    padding: 5px 6px;
+                    vertical-align: middle;
+                    font-size: 10pt;
+                    white-space: nowrap;
+                }
+                .text-fmt { mso-number-format: "\\@"; }
+            </style>
+        </head>
+        <body>
+            <table>
+                <tr><td colspan="${totalCols}" class="title">FORM INPUT NILAI KOLEKTIF PESERTA DIDIK - ${namaSekolah} (KELAS ${esc(labelKelas)})</td></tr>
+                <tr><td colspan="${totalCols}" class="subtitle">Tahun Ajaran: ${esc(db.sekolah?.tahunAjaran)} | Semester: ${esc(db.sekolah?.semester)} | Petunjuk: Isi angka 0-100 pada kolom UH1, UH2, UH3, UTS, UAS. Jangan ubah kolom ID/NISN &amp; susunan kolom!</td></tr>
+                <tr><td colspan="${totalCols}"></td></tr>
+            </table>
+            <table class="data">
+                <thead>
+                    <tr>
+                        <th rowspan="2" style="width: 145px;">ID Sistem / NISN</th>
+                        <th rowspan="2" style="width: 220px;">Nama Peserta Didik</th>
+                        <th rowspan="2" style="width: 55px;">Kelas</th>
+                        ${headerRow1}
+                    </tr>
+                    <tr>
+                        ${headerRow2}
+                    </tr>
+                </thead>
+                <tbody>
+                    ${bodyRows}
+                </tbody>
+            </table>
+        </body>
+        </html>
+    `;
+
+    const blob = new Blob(['\uFEFF' + excelHtml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `FORM_NILAI_SMP_KELAS_${labelKelas}.csv`;
+    link.download = `FORM_NILAI_SMP_KELAS_${labelKelas}.xls`;
     link.click();
 }
 function downloadFormNilai() { downloadFormNilaiCSV(); }
 function unduhFormNilai() { downloadFormNilaiCSV(); }
 
+// 4. UNGGAH / IMPOR NILAI KOLEKTIF (MENDUKUNG EXCEL .XLS & CSV)
 function uploadFormNilaiCSV(e) {
     const file = e.target.files[0];
     if (!file || !db) return;
     const reader = new FileReader();
     reader.onload = function(evt) {
-        const text = evt.target.result.replace(/^\uFEFF/, '');
-        const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
-        if (lines.length < 2) {
-            alert('File CSV nilai kosong!');
+        const dataRows = extractRowsFromUploadedFile(evt.target.result);
+        if (dataRows.length === 0) {
+            alert('File nilai kosong atau tidak terbaca!');
+            e.target.value = '';
             return;
         }
-        const sep = lines[0].includes(';') ? ';' : ',';
+
         if (!Array.isArray(db.nilai)) db.nilai = [];
         let terupdate = 0;
 
-        for (let i = 1; i < lines.length; i++) {
-            const cols = parseCSVLine(lines[i], sep);
+        dataRows.forEach(cols => {
             const idCol = String(cols[0] || '').trim();
             const namaCsv = String(cols[1] || '').trim();
             const kelasCsv = String(cols[2] || '').trim().toUpperCase();
@@ -3726,22 +3985,24 @@ function uploadFormNilaiCSV(e) {
                 );
             }
 
-            if (!siswa) continue;
-            if (currentUserRole === 'wali' && siswa.kelas !== currentWaliKelas) continue;
+            if (!siswa) return;
+            if (currentUserRole === 'wali' && siswa.kelas !== currentWaliKelas) return;
 
+            const existingNilai = db.nilai.find(n => isNilaiMatchSiswa(n, siswa));
             db.nilai = db.nilai.filter(n => !isNilaiMatchSiswa(n, siswa));
+
             const nilaiObj = {
                 nisn: getSiswaRelationKey(siswa),
                 siswaUid: siswa.uid,
                 mapel: {},
-                ekstra: [
+                ekstra: existingNilai?.ekstra || [
                     { nama: 'Pramuka', predikat: 'A', ket: 'Sangat aktif dalam kegiatan kepramukaan' },
                     { nama: 'PMR / UKS', predikat: 'B', ket: 'Menunjukkan kepedulian kebersihan dan kesehatan yang baik' },
                     { nama: 'Olahraga / Seni', predikat: 'A', ket: 'Sangat berbakat dan rajin berlatih' }
                 ],
-                absensi: { sakit: '0', izin: '0', alpa: '0' },
+                absensi: existingNilai?.absensi || { sakit: '0', izin: '0', alpa: '0' },
                 catatan: 'Pertahankan prestasi belajar yang baik ini dan tingkatkan kedisiplinan.',
-                keputusan: siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas'
+                keputusan: existingNilai?.keputusan || (siswa.kelas === 'IX' ? 'Lulus' : 'Naik Kelas')
             };
 
             let colIdx = 3;
@@ -3767,12 +4028,12 @@ function uploadFormNilaiCSV(e) {
 
             db.nilai.push(nilaiObj);
             terupdate++;
-        }
+        });
 
         saveDB(() => {
             e.target.value = '';
             renderView();
-            alert(`Berhasil mengimpor nilai untuk ${terupdate} siswa!`);
+            alert(`Berhasil mengimpor nilai dari Excel untuk ${terupdate} siswa!`);
         });
     };
     reader.readAsText(file);
