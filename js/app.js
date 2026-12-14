@@ -1068,6 +1068,7 @@ async function renderView() {
             break;
         case 'backup': 
             container.innerHTML = await loadView('backup.html');
+            initBackupView();
             break;
         case 'panduan': 
             container.innerHTML = await loadView('panduan.html');
@@ -3741,4 +3742,230 @@ function uploadFormNilaiCSV(e) {
         });
     };
     reader.readAsText(file);
+}
+
+// === INISIALISASI DROPDOWN BACKUP IDENTITAS (KUNCI KELAS JIKA WALI) ===
+function initBackupView() {
+    const selectEl = document.getElementById('backup-identitas-kelas');
+    if (!selectEl) return;
+    if (currentUserRole === 'wali' && currentWaliKelas) {
+        selectEl.value = currentWaliKelas;
+        selectEl.disabled = true;
+    }
+}
+
+// === BACKUP IDENTITAS PESERTA DIDIK SMP TERSENDIRI (FORMAT EXCEL .XLS RAPI) ===
+function backupIdentitasSiswaExcel(sourceMode) {
+    if (!db || !db.sekolah) {
+        alert("Data sekolah belum dimuat!");
+        return;
+    }
+
+    let kelasFilter = 'SEMUA';
+    if (currentUserRole === 'wali' && currentWaliKelas) {
+        kelasFilter = currentWaliKelas;
+    } else if (sourceMode === 'FILTER_AKTIF') {
+        kelasFilter = selectedKelasFilter || 'SEMUA';
+    } else {
+        const selectEl = document.getElementById('backup-identitas-kelas');
+        kelasFilter = selectEl ? selectEl.value : 'SEMUA';
+    }
+
+    let daftarSiswa = Array.isArray(db.siswa) ? [...db.siswa] : [];
+    if (kelasFilter !== 'SEMUA') {
+        daftarSiswa = daftarSiswa.filter(s => String(s.kelas).trim().toUpperCase() === kelasFilter);
+    }
+
+    if (daftarSiswa.length === 0) {
+        alert(`Tidak ada data identitas siswa untuk ${kelasFilter === 'SEMUA' ? 'Semua Kelas' : 'Kelas ' + kelasFilter}!`);
+        return;
+    }
+
+    // Urutkan rapi berdasarkan Kelas (VII - IX) lalu Nama Lengkap (A - Z)
+    const urutanKelas = { 'VII': 1, 'VIII': 2, 'IX': 3 };
+    daftarSiswa.sort((a, b) => {
+        const kA = urutanKelas[a.kelas] || 99;
+        const kB = urutanKelas[b.kelas] || 99;
+        if (kA !== kB) return kA - kB;
+        return (a.nama || '').localeCompare(b.nama || '');
+    });
+
+    const esc = (val) => String(val ?? '-')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const rowsHtml = daftarSiswa.map((s, idx) => {
+        const bgRow = idx % 2 === 1 ? 'background-color: #f8fafc;' : 'background-color: #ffffff;';
+        return `
+            <tr style="${bgRow}">
+                <td style="text-align: center;">${idx + 1}</td>
+                <td style="text-align: center; font-weight: bold;">${esc(s.kelas)}</td>
+                <td class="text-fmt" style="text-align: center;">${esc(formatDisplayId(s.nis))}</td>
+                <td class="text-fmt" style="text-align: center;">${esc(formatDisplayId(s.nisn))}</td>
+                <td style="font-weight: bold;">${esc(s.nama)}</td>
+                <td>${esc(s.ttl)}</td>
+                <td style="text-align: center;">${esc(s.jk)}</td>
+                <td style="text-align: center;">${esc(s.agama)}</td>
+                <td style="text-align: center;">${esc(s.statusKeluarga)}</td>
+                <td style="text-align: center;">${esc(s.anakKe)}</td>
+                <td>${esc(s.alamat)}</td>
+                <td class="text-fmt" style="text-align: center;">${esc(s.telp)}</td>
+                <td>${esc(s.sekolahAsal)}</td>
+                <td style="text-align: center;">${esc(s.diterimaKelas)}</td>
+                <td>${esc(s.diterimaTanggal)}</td>
+                <td>${esc(s.ayah)}</td>
+                <td>${esc(s.ibu)}</td>
+                <td>${esc(s.alamatOrangTua)}</td>
+                <td>${esc(s.pekerjaanAyah)}</td>
+                <td>${esc(s.pekerjaanIbu)}</td>
+                <td>${esc(s.namaWali)}</td>
+                <td>${esc(s.alamatWali)}</td>
+                <td>${esc(s.pekerjaanWali)}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const labelKelas = kelasFilter === 'SEMUA' ? 'Semua Kelas (VII - IX)' : `Kelas ${kelasFilter}`;
+    const tanggalUnduh = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+
+    const excelHtml = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office"
+              xmlns:x="urn:schemas-microsoft-com:office:excel"
+              xmlns="http://www.w3.org/TR/REC-html40">
+        <head>
+            <meta charset="UTF-8">
+            <!--[if gte mso 9]>
+            <xml>
+                <x:ExcelWorkbook>
+                    <x:ExcelWorksheets>
+                        <x:ExcelWorksheet>
+                            <x:Name>Identitas Siswa SMP</x:Name>
+                            <x:WorksheetOptions>
+                                <x:DisplayGridlines/>
+                                <x:FreezePanes/>
+                                <x:FrozenNoSplit/>
+                                <x:SplitHorizontal>6</x:SplitHorizontal>
+                                <x:TopRowBottomPane>6</x:TopRowBottomPane>
+                            </x:WorksheetOptions>
+                        </x:ExcelWorksheet>
+                    </x:ExcelWorksheets>
+                </x:ExcelWorkbook>
+            </xml>
+            <![endif]-->
+            <style>
+                body { font-family: Calibri, Arial, sans-serif; font-size: 11pt; }
+                .title { font-size: 14pt; font-weight: bold; text-align: center; text-transform: uppercase; }
+                .subtitle { font-size: 11pt; font-weight: bold; text-align: center; }
+                .meta { font-size: 10pt; color: #334155; }
+                table.data { border-collapse: collapse; width: 100%; }
+                table.data th {
+                    background-color: #1e3a8a;
+                    color: #ffffff;
+                    font-weight: bold;
+                    text-align: center;
+                    vertical-align: middle;
+                    border: 1px solid #0f172a;
+                    padding: 8px 6px;
+                    font-size: 10.5pt;
+                }
+                table.data td {
+                    border: 1px solid #94a3b8;
+                    padding: 6px 8px;
+                    vertical-align: middle;
+                    font-size: 10.5pt;
+                    white-space: nowrap;
+                }
+                .text-fmt { mso-number-format: "\\@"; }
+            </style>
+        </head>
+        <body>
+            <table>
+                <tr><td colspan="23" class="title">DATA INDUK &amp; IDENTITAS PESERTA DIDIK SMP</td></tr>
+                <tr><td colspan="23" class="subtitle">${esc(db.sekolah.namaSekolah)} (NPSN: ${esc(db.sekolah.npsn || currentNpsn)})</td></tr>
+                <tr><td colspan="23" class="meta" style="text-align:center;">Filter: ${esc(labelKelas)} | Tahun Ajaran: ${esc(db.sekolah.tahunAjaran)} | Tanggal Backup: ${esc(tanggalUnduh)} | Total: ${daftarSiswa.length} Siswa</td></tr>
+                <tr><td colspan="23"></td></tr>
+            </table>
+
+            <table class="data">
+                <colgroup>
+                    <col style="width: 40px;">
+                    <col style="width: 55px;">
+                    <col style="width: 95px;">
+                    <col style="width: 115px;">
+                    <col style="width: 220px;">
+                    <col style="width: 175px;">
+                    <col style="width: 105px;">
+                    <col style="width: 120px;">
+                    <col style="width: 130px;">
+                    <col style="width: 70px;">
+                    <col style="width: 210px;">
+                    <col style="width: 120px;">
+                    <col style="width: 150px;">
+                    <col style="width: 95px;">
+                    <col style="width: 130px;">
+                    <col style="width: 170px;">
+                    <col style="width: 170px;">
+                    <col style="width: 210px;">
+                    <col style="width: 140px;">
+                    <col style="width: 140px;">
+                    <col style="width: 160px;">
+                    <col style="width: 190px;">
+                    <col style="width: 140px;">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th rowspan="2">No</th>
+                        <th rowspan="2">Kelas</th>
+                        <th rowspan="2">NIS</th>
+                        <th rowspan="2">NISN</th>
+                        <th rowspan="2">Nama Lengkap Peserta Didik</th>
+                        <th rowspan="2">Tempat, Tanggal Lahir</th>
+                        <th rowspan="2">Jenis Kelamin</th>
+                        <th rowspan="2">Agama</th>
+                        <th rowspan="2">Status Keluarga</th>
+                        <th rowspan="2">Anak Ke-</th>
+                        <th rowspan="2">Alamat Peserta Didik</th>
+                        <th rowspan="2">No. Telepon</th>
+                        <th rowspan="2">Sekolah Asal (SD/MI)</th>
+                        <th colspan="2">Diterima di Sekolah Ini</th>
+                        <th colspan="2">Nama Orang Tua</th>
+                        <th rowspan="2">Alamat Orang Tua</th>
+                        <th colspan="2">Pekerjaan Orang Tua</th>
+                        <th colspan="3">Data Wali Peserta Didik</th>
+                    </tr>
+                    <tr>
+                        <th>Di Kelas</th>
+                        <th>Tanggal</th>
+                        <th>Ayah</th>
+                        <th>Ibu</th>
+                        <th>Ayah</th>
+                        <th>Ibu</th>
+                        <th>Nama Wali</th>
+                        <th>Alamat Wali</th>
+                        <th>Pekerjaan Wali</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                </tbody>
+            </table>
+        </body>
+        </html>
+    `;
+
+    const blob = new Blob(['\uFEFF' + excelHtml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const namaSekolahClean = (db.sekolah.namaSekolah || 'SMP').replace(/[^a-zA-Z0-9]/g, '_');
+    const namaKelasClean = kelasFilter === 'SEMUA' ? 'Semua_Kelas' : `Kelas_${kelasFilter}`;
+    const tglFile = new Date().toISOString().slice(0, 10);
+
+    a.href = url;
+    a.download = `BACKUP_IDENTITAS_SISWA_${namaSekolahClean}_${namaKelasClean}_${tglFile}.xls`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
 }
